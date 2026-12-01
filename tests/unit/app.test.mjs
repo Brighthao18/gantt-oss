@@ -61,6 +61,24 @@ test('timeline cells start at midnight and bars align with the header cell conta
     assert.ok(Math.abs(month.bar.left - (1 + 3 / 31) * 80) < 1e-6);
 });
 
+test('timeline positions convert to dates and back in every view, across DST and month lengths', () => {
+    const { AppState, UI } = setup();
+    const tasks = [{ startDate: '2020-01-20T09:00', endDate: '2020-12-05T18:00' }];
+    for (const viewMode of ['day', 'week', 'month']) {
+        AppState.viewMode = viewMode;
+        const range = UI.calculateTimeRange(tasks);
+        assert.equal(UI.dateToCells(range.dates[0].date, range), 0);
+        assert.equal(UI.dateToCells(range.dates[3].date, range), 3);
+        for (const date of [new Date(2020, 1, 29), new Date(2020, 2, 8, 12), new Date(2020, 9, 31, 6), new Date(2020, 10, 1)]) {
+            const cells = UI.dateToCells(date, range);
+            // Half a day is at most half a day off around a DST change; whole days are exact.
+            const roundTrip = UI.cellsToDate(cells, range);
+            assert.ok(Math.abs(roundTrip - date) <= 3600000, `${viewMode} ${date.toISOString()} -> ${roundTrip.toISOString()}`);
+            assert.ok(Math.abs(UI.dateToCells(roundTrip, range) - cells) < 0.05);
+        }
+    }
+});
+
 test('the zoomed cell width is shared by the header, grid lines, and bars', () => {
     const { AppState, UI } = setup();
     AppState.zoomLevel = 1.5;

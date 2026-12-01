@@ -499,3 +499,57 @@ test('tasks, projects and the summary entry work from the keyboard', async ({ pa
     await expect(page.locator('#taskModal')).toHaveClass(/active/);
     await expect(page.locator('#taskName')).toHaveValue('文献整理');
 });
+
+test('the chart opens at today, keeps the viewed date across re-renders, and points to off-screen bars', async ({ page }) => {
+    await page.setViewportSize({ width: 1400, height: 700 });
+    await page.goto('/');
+    await seedProfile(page, '定位档案', [{ id: 'position-project', name: '示例定位项目', tasks: [
+        { id: 'long', name: '长期任务', start: [-160, '09:00'], end: [220, '18:00'] },
+        { id: 'soon', name: '近期任务', start: [2, '09:00'], end: [4, '18:00'] },
+        { id: 'far', name: '远期任务', start: [120, '09:00'], end: [121, '18:00'] }
+    ] }]);
+    await page.locator('#loginUsername').fill('定位档案');
+    await page.locator('#loginBtn').click();
+    const view = () => page.evaluate(() => {
+        const header = document.getElementById('timelineHeader');
+        const frame = header.getBoundingClientRect();
+        const inView = element => { const box = element?.getBoundingClientRect(); return Boolean(box) && box.left >= frame.left && box.right <= frame.right; };
+        return { scrollLeft: header.scrollLeft, today: inView(header.querySelector('.timeline-cell.today')),
+            rows: [...document.querySelectorAll('.task-timeline')].map(row => row.scrollLeft),
+            bars: Object.fromEntries([...document.querySelectorAll('.gantt-bar')].map(bar => [bar.dataset.taskId, inView(bar)])),
+            hints: [...document.querySelectorAll('.bar-hint.visible')].map(hint => hint.textContent.trim()) };
+    });
+    const farLabel = await page.evaluate(() => { const date = new Date(); date.setDate(date.getDate() + 120); return `${date.getMonth() + 1}/${date.getDate()} ▶`; });
+
+    // The timeline starts months before today; the view opens on today, not at the start.
+    let state = await view();
+    expect(state.scrollLeft).toBeGreaterThan(1000);
+    expect(state.today).toBe(true);
+    expect(state.rows).toEqual([state.scrollLeft, state.scrollLeft, state.scrollLeft]);
+    expect(state.bars).toMatchObject({ soon: true, far: false });
+    expect(state.hints).toEqual([farLabel]);
+    await expect(page.locator('.task-project')).toHaveText(['示例定位项目', '示例定位项目', '示例定位项目']);
+    const home = state.scrollLeft;
+
+    // The hint scrolls to its bar without leaving the summary view.
+    await page.locator('.bar-hint.visible').click();
+    await expect.poll(async () => (await view()).bars.far).toBe(true);
+    await expect(page.locator('#currentProjectName')).toHaveText('汇总视图');
+    expect((await view()).hints.some(hint => hint.startsWith('◀'))).toBe(true);
+    await page.locator('#todayBtn').click();
+    expect((await view()).scrollLeft).toBe(home);
+
+    // A position the user scrolled to survives view switches, including a view too narrow to scroll.
+    await page.locator('#timelineHeader').evaluate(header => { header.scrollLeft += 400; });
+    await expect.poll(() => page.evaluate(() => Boolean(UI.timelineAnchor) && UI.positionedScrollLeft !== document.getElementById('timelineHeader').scrollLeft)).toBe(true);
+    for (const mode of ['week', 'month', 'day']) await page.locator(`[data-view="${mode}"]`).click();
+    state = await view();
+    expect(Math.abs(state.scrollLeft - (home + 400))).toBeLessThanOrEqual(1);
+    expect(state.rows).toEqual([state.scrollLeft, state.scrollLeft, state.scrollLeft]);
+
+    // Another project starts at today again.
+    await page.locator('.project-item').click();
+    state = await view();
+    expect(state.today).toBe(true);
+    expect(state.scrollLeft).toBe(home);
+});

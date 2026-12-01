@@ -755,6 +755,60 @@ body::before {
     display: none;
 }
 
+/* 时间线外层：承载不随时间线滚动的“任务条在视野外”提示 */
+.task-timeline-wrap {
+    flex: 1;
+    min-width: 0;
+    position: relative;
+    display: flex;
+}
+
+.bar-hint {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 6;
+    display: none;
+    padding: 2px 8px;
+    font-size: 0.7rem;
+    line-height: 1.4;
+    white-space: nowrap;
+    color: var(--text-secondary);
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: 999px;
+    cursor: pointer;
+}
+
+.bar-hint.visible {
+    display: block;
+}
+
+.bar-hint:hover,
+.bar-hint:focus-visible {
+    color: var(--text-primary);
+    border-color: var(--primary);
+}
+
+.bar-hint-left {
+    left: 6px;
+}
+
+.bar-hint-right {
+    right: 6px;
+}
+
+/* 汇总视图中任务所属的项目 */
+.task-project {
+    flex-shrink: 0;
+    max-width: 45%;
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
 /* 甘特条 */
 .gantt-bar {
     position: absolute;

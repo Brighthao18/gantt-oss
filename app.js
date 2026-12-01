@@ -30,6 +30,10 @@ const DateUtils = {
         return Math.round((this.startOfDay(to) - this.startOfDay(from)) / 86400000);
     },
 
+    daysInMonth(date) {
+        return new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
+    },
+
     // 格式化为 datetime-local 输入框的值：YYYY-MM-DDTHH:mm（本地时间）
     toInputValue(value) {
         const date = value instanceof Date ? value : this.parse(value);
@@ -276,6 +280,7 @@ const UI = {
 
             // 视图控制
             viewControls: document.querySelectorAll('.btn-view'),
+            todayBtn: document.getElementById('todayBtn'),
 
             // 任务模态框
             taskModal: document.getElementById('taskModal'),
@@ -596,8 +601,31 @@ const UI = {
 
         // 滚动同步：时间轴头部和任务区域同步滚动
         this.elements.timelineHeader.addEventListener('scroll', () => {
-            this.syncScroll(this.elements.timelineHeader.scrollLeft);
+            const scrollLeft = this.elements.timelineHeader.scrollLeft;
+            // 用户滚动后记住左边缘对应的日期，之后重新渲染、缩放或切换日/周/月时保持在该日期。
+            // 渲染时由程序设置的位置不记录：内容比窗口窄时位置会被截断，不代表用户想看的日期。
+            if (scrollLeft !== this.positionedScrollLeft && this.timelineRange) {
+                this.timelineAnchor = this.cellsToDate(scrollLeft / this.timelineCellWidth, this.timelineRange);
+            }
+            this.syncScroll(scrollLeft);
         });
+
+        // 回到今天
+        this.elements.todayBtn.addEventListener('click', () => {
+            this.timelineAnchor = null;
+            this.renderMainView();
+        });
+
+        // 任务条在视野外时的提示：点击后滚动到该任务条。
+        // 在捕获阶段处理，避免同时触发汇总视图中整行的跳转。
+        this.elements.ganttTasks.addEventListener('click', (e) => {
+            const hint = e.target.closest?.('.bar-hint');
+            if (!hint) return;
+            e.stopPropagation();
+            const bar = hint.parentElement.querySelector('.gantt-bar');
+            this.elements.timelineHeader.scrollLeft = Math.max(0, parseFloat(bar.style.left) - this.timelineCellWidth);
+            this.syncScroll(this.elements.timelineHeader.scrollLeft);
+        }, true);
 
         // 任务行被单独横向滚动（触控板、Shift+滚轮）时，带动表头和其他行保持对齐。
         // scroll 事件不冒泡，因此在捕获阶段监听。
@@ -674,6 +702,51 @@ const UI = {
         document.querySelectorAll('.task-timeline').forEach(timeline => {
             timeline.scrollLeft = scrollLeft;
         });
+        this.updateBarHints(scrollLeft);
+    },
+
+    // 任务条完全在可见范围之外时，在该行左侧或右侧显示带日期的提示，否则这一行看起来是空的
+    updateBarHints(scrollLeft) {
+        const viewWidth = this.elements.timelineHeader.clientWidth;
+        this.elements.ganttTasks.querySelectorAll('.task-timeline-wrap').forEach(wrap => {
+            const bar = wrap.querySelector('.gantt-bar');
+            const left = parseFloat(bar.style.left);
+            const right = left + parseFloat(bar.style.width);
+            wrap.querySelector('.bar-hint-left').classList.toggle('visible', right <= scrollLeft);
+            wrap.querySelector('.bar-hint-right').classList.toggle('visible', left >= scrollLeft + viewWidth);
+        });
+    },
+
+    renderBarHints(task) {
+        const label = value => {
+            const date = DateUtils.parse(value);
+            return `${date.getMonth() + 1}/${date.getDate()}`;
+        };
+        const name = this.escapeHtml(`滚动到任务：${task.name}`);
+        return `<button type="button" class="bar-hint bar-hint-left" aria-label="${name}">◀ ${label(task.endDate)}</button>
+                        <button type="button" class="bar-hint bar-hint-right" aria-label="${name}">${label(task.startDate)} ▶</button>`;
+    },
+
+    // 渲染后设置时间轴的水平位置。首次显示或切换到另一个项目/汇总视图时定位到今天
+    // （时间轴从最早的任务开始，可能早于今天数月）；其余情况保持用户正在查看的日期。
+    positionTimeline(timeRange, cellWidth) {
+        const header = this.elements.timelineHeader;
+        const context = AppState.isSummaryView ? 'summary' : `project:${AppState.currentProjectId}`;
+        let cells;
+        if (this.timelineContext !== context || !this.timelineAnchor) {
+            // 今天之前留出少量空间：日视图 3 天，周、月视图 1 格
+            const lead = timeRange.viewMode === 'day' ? 3 : 1;
+            cells = Math.max(0, this.dateToCells(timeRange.today, timeRange) - lead);
+            this.timelineAnchor = this.cellsToDate(cells, timeRange);
+            this.timelineContext = context;
+        } else {
+            cells = this.dateToCells(this.timelineAnchor, timeRange);
+        }
+        this.timelineRange = timeRange;
+        this.timelineCellWidth = cellWidth;
+        header.scrollLeft = Math.max(0, Math.round(cells * cellWidth));
+        this.positionedScrollLeft = header.scrollLeft;
+        this.syncScroll(header.scrollLeft);
     },
 
     // ==========================================
@@ -909,23 +982,15 @@ const UI = {
     // 任务条位置以第一个表头单元格为原点、按日历日计算，保证与表头对齐：
     // 周视图的第一格是周一，月视图的第一格是月初，二者都可能早于时间范围的起点。
     calculateBarPosition(task, timeRange, cellWidth) {
-        const origin = timeRange.dates[0]?.date;
-        if (!origin) return { left: 0, width: 20 };
+        if (!timeRange.dates[0]) return { left: 0, width: 20 };
         const startDay = DateUtils.startOfDay(task.startDate);
         const endDay = DateUtils.startOfDay(task.endDate);
 
-        let offset;
-        let span;
-        if (timeRange.viewMode === 'month') {
-            const daysInMonth = date => new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
-            const monthPosition = date => date.getFullYear() * 12 + date.getMonth() + (date.getDate() - 1) / daysInMonth(date);
-            offset = monthPosition(startDay) - monthPosition(origin);
-            span = monthPosition(endDay) + 1 / daysInMonth(endDay) - monthPosition(startDay);
-        } else {
-            const daysPerCell = timeRange.viewMode === 'week' ? 7 : 1;
-            offset = DateUtils.daysBetween(origin, startDay) / daysPerCell;
-            span = (DateUtils.daysBetween(startDay, endDay) + 1) / daysPerCell;
-        }
+        // 任务条从开始日期的左边缘画到结束日期的右边缘
+        const offset = this.dateToCells(startDay, timeRange);
+        const endDayCells = timeRange.viewMode === 'month' ? 1 / DateUtils.daysInMonth(endDay)
+            : timeRange.viewMode === 'week' ? 1 / 7 : 1;
+        const span = this.dateToCells(endDay, timeRange) + endDayCells - offset;
 
         // 日视图任务条比所占单元格略短，使相邻日期的任务条之间留有间隙
         const inset = timeRange.viewMode === 'day' ? 4 : 0;
@@ -933,6 +998,39 @@ const UI = {
             left: Math.max(0, offset) * cellWidth,
             width: Math.max(span * cellWidth - inset, 20)
         };
+    },
+
+    // 日期在时间轴上的位置：距第一个表头单元格左边缘多少个单元格（可为小数）
+    dateToCells(date, timeRange) {
+        const origin = timeRange.dates[0]?.date;
+        if (!origin) return 0;
+        const day = DateUtils.startOfDay(date);
+        const dayFraction = Math.min(1, Math.max(0, (date - day) / 86400000));
+        if (timeRange.viewMode === 'month') {
+            const months = (day.getFullYear() - origin.getFullYear()) * 12 + day.getMonth() - origin.getMonth();
+            return months + (day.getDate() - 1 + dayFraction) / DateUtils.daysInMonth(day);
+        }
+        const daysPerCell = timeRange.viewMode === 'week' ? 7 : 1;
+        return (DateUtils.daysBetween(origin, day) + dayFraction) / daysPerCell;
+    },
+
+    // dateToCells 的逆运算
+    cellsToDate(cells, timeRange) {
+        const origin = timeRange.dates[0]?.date;
+        if (!origin) return new Date(timeRange.today);
+        let date;
+        let days;
+        if (timeRange.viewMode === 'month') {
+            const months = Math.floor(cells);
+            date = new Date(origin.getFullYear(), origin.getMonth() + months, 1);
+            days = (cells - months) * DateUtils.daysInMonth(date);
+        } else {
+            date = new Date(origin);
+            days = cells * (timeRange.viewMode === 'week' ? 7 : 1);
+        }
+        date.setDate(date.getDate() + Math.floor(days));
+        date.setTime(date.getTime() + (days - Math.floor(days)) * 86400000);
+        return date;
     },
 
     renderGridHtml(timeRange, cellWidth) {
@@ -973,6 +1071,7 @@ const UI = {
                     </p>
                 </div>
             `;
+            this.positionTimeline(timeRange, this.getCellWidth(timeRange.viewMode));
             return;
         }
 
@@ -1008,25 +1107,28 @@ const UI = {
                              data-task-id="${this.escapeHtml(task.id)}"></div>
                         <span class="task-name ${isCompleted ? 'completed' : ''}" role="button" tabindex="0">${this.escapeHtml(task.name)}</span>
                     </div>
-                    <div class="task-timeline">
-                        <div class="timeline-grid">
-                            ${gridHtml}
+                    <div class="task-timeline-wrap">
+                        <div class="task-timeline">
+                            <div class="timeline-grid">
+                                ${gridHtml}
+                            </div>
+                            <div class="gantt-bar ${isCompleted ? 'completed' : ''}"
+                                 style="left: ${left}px; width: ${width}px; background: ${this.safeColor(task.color)};"
+                                 data-task-id="${this.escapeHtml(task.id)}"
+                                 data-start-date="${this.escapeHtml(task.startDate)}"
+                                 data-end-date="${this.escapeHtml(task.endDate)}"
+                                 data-tooltip-time="${this.escapeHtml(tooltipTime)}"
+                                 data-tooltip-notes="${this.escapeHtml(tooltipNotes)}">
+                            </div>
                         </div>
-                        <div class="gantt-bar ${isCompleted ? 'completed' : ''}"
-                             style="left: ${left}px; width: ${width}px; background: ${this.safeColor(task.color)};"
-                             data-task-id="${this.escapeHtml(task.id)}"
-                             data-start-date="${this.escapeHtml(task.startDate)}"
-                             data-end-date="${this.escapeHtml(task.endDate)}"
-                             data-tooltip-time="${this.escapeHtml(tooltipTime)}"
-                             data-tooltip-notes="${this.escapeHtml(tooltipNotes)}">
-                        </div>
+                        ${this.renderBarHints(task)}
                     </div>
                 </div>
             `;
         }).join('');
 
-        // 新渲染的任务行滚动位置为 0，需与表头当前位置对齐
-        this.syncScroll(this.elements.timelineHeader.scrollLeft);
+        // 新渲染的任务行滚动位置为 0：定位时间轴并与表头对齐
+        this.positionTimeline(timeRange, cellWidth);
 
         // 绑定任务事件
         this.elements.ganttTasks.querySelectorAll('.task-checkbox').forEach(checkbox => {
@@ -2088,25 +2190,29 @@ const UI = {
                 <div class="gantt-task-row" data-task-id="${this.escapeHtml(task.id)}" data-project-id="${this.escapeHtml(task.projectId)}">
                     <div class="task-info">
                         <span class="task-name" role="button" tabindex="0">${this.escapeHtml(task.name)}</span>
+                        <span class="task-project" title="所属项目">${this.escapeHtml(task.projectName)}</span>
                     </div>
-                    <div class="task-timeline">
-                        <div class="timeline-grid">
-                            ${gridHtml}
+                    <div class="task-timeline-wrap">
+                        <div class="task-timeline">
+                            <div class="timeline-grid">
+                                ${gridHtml}
+                            </div>
+                            <div class="gantt-bar"
+                                 style="left: ${left}px; width: ${width}px; background: ${this.safeColor(task.color)};"
+                                 data-task-id="${this.escapeHtml(task.id)}"
+                                 data-project-id="${this.escapeHtml(task.projectId)}"
+                                 data-tooltip-time="${this.escapeHtml(tooltipTime)}"
+                                 data-tooltip-notes="${this.escapeHtml(tooltipNotes)}">
+                            </div>
                         </div>
-                        <div class="gantt-bar"
-                             style="left: ${left}px; width: ${width}px; background: ${this.safeColor(task.color)};"
-                             data-task-id="${this.escapeHtml(task.id)}"
-                             data-project-id="${this.escapeHtml(task.projectId)}"
-                             data-tooltip-time="${this.escapeHtml(tooltipTime)}"
-                             data-tooltip-notes="${this.escapeHtml(tooltipNotes)}">
-                        </div>
+                        ${this.renderBarHints(task)}
                     </div>
                 </div>
             `;
         }).join('');
 
-        // 新渲染的任务行滚动位置为 0，需与表头当前位置对齐
-        this.syncScroll(this.elements.timelineHeader.scrollLeft);
+        // 新渲染的任务行滚动位置为 0：定位时间轴并与表头对齐
+        this.positionTimeline(timeRange, cellWidth);
 
         // 绑定点击事件 - 跳转到项目视图
         this.elements.ganttTasks.querySelectorAll('.gantt-task-row').forEach(row => {
