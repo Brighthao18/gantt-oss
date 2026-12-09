@@ -9,11 +9,12 @@ A lightweight, local-first Gantt planner for coursework, research, and personal 
 ## Features
 
 - Projects and tasks with dates, notes, colors, completion, and recurring tasks.
-- Daily, weekly, monthly, and cross-project summary views.
-- PNG exports with multiple sizes and six visual themes.
+- Daily, weekly, monthly, and cross-project summary views; the timeline opens at today.
+- Dark and light themes that follow the system setting until changed in the toolbar.
+- PNG exports at 2x resolution with multiple sizes and six visual styles.
 - Separate local profiles and optional per-profile cloud sync settings.
 - Local JSON backup and restore for each profile.
-- Optional due-date and overdue email reminders.
+- Browser due-date reminders while the page is open; optional due-date and overdue email reminders.
 
 Local profile names select browser storage; they do not authenticate users or protect data from another person using the same browser. Team deployments need server-side authentication and authorization.
 
