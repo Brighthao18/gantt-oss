@@ -1094,15 +1094,39 @@ a:hover {
     cursor: pointer;
 }
 
-/* 左列随横向滚动固定时，用阴影与时间线区分 */
-.gantt-viewport.scrolled-x .task-info,
-.gantt-viewport.scrolled-x .gantt-corner {
-    box-shadow: 6px 0 12px -6px rgba(0, 0, 0, 0.35);
+/* 左列随横向滚动固定时，用右侧的渐变与时间线区分。渐变画在伪元素上并向下多出 1px，
+   各行首尾相接成为连续的一条，而不是每行一段阴影 */
+.gantt-corner::after,
+.task-info::after,
+.gantt-fill::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: -1px;
+    left: 100%;
+    width: 10px;
+    background: linear-gradient(to right, rgba(0, 0, 0, 0.28), transparent);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--transition-normal);
 }
 
-:root[data-theme="light"] .gantt-viewport.scrolled-x .task-info,
-:root[data-theme="light"] .gantt-viewport.scrolled-x .gantt-corner {
-    box-shadow: 6px 0 12px -8px rgba(15, 23, 42, 0.25);
+.gantt-fill::after {
+    position: sticky;
+    left: var(--info-w);
+    flex: 0 0 10px;
+}
+
+.gantt-viewport.scrolled-x .gantt-corner::after,
+.gantt-viewport.scrolled-x .task-info::after,
+.gantt-viewport.scrolled-x .gantt-fill::after {
+    opacity: 1;
+}
+
+:root[data-theme="light"] .gantt-corner::after,
+:root[data-theme="light"] .task-info::after,
+:root[data-theme="light"] .gantt-fill::after {
+    background: linear-gradient(to right, rgba(15, 23, 42, 0.1), transparent);
 }
 
 .task-checkbox {
@@ -1365,12 +1389,14 @@ a:hover {
     backdrop-filter: blur(3px);
     opacity: 0;
     visibility: hidden;
-    transition: opacity var(--transition-normal), visibility var(--transition-normal);
+    /* 隐藏时等淡出结束再切换 visibility；显示时立即可见，否则打开后无法马上聚焦其中的控件 */
+    transition: opacity var(--transition-normal), visibility 0s linear 0.18s;
 }
 
 .modal-overlay.active {
     opacity: 1;
     visibility: visible;
+    transition-delay: 0s;
 }
 
 /* 登录前不透出后面的界面 */

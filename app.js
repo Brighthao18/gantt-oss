@@ -825,7 +825,8 @@ const UI = {
         const modals = [...document.querySelectorAll('.modal-overlay.active')];
         const top = modals.includes(this.elements.dialogModal) ? this.elements.dialogModal : modals[modals.length - 1];
         if (!top) return;
-        const focusable = [...top.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')]
+        // a[href]，而不是 [href]：图标里的 <use href> 不是可聚焦元素
+        const focusable = [...top.querySelectorAll('button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])')]
             .filter(el => !el.disabled && el.type !== 'hidden' && el.getClientRects().length > 0);
         if (focusable.length === 0) return;
         const first = focusable[0];

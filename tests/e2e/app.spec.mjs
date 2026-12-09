@@ -643,7 +643,14 @@ test('browser reminders ask for permission on save and notify once for tasks due
 
 test('an edit waiting for auto-sync is uploaded when the page is closed', async ({ page }) => {
     const uploads = [];
-    await page.route('https://api.jsonbin.io/**', route => {
+    const keepalive = [];
+    await page.addInitScript(() => {
+        const original = window.fetch;
+        window.keepaliveFlags = [];
+        window.fetch = (url, init) => { window.keepaliveFlags.push(Boolean(init?.keepalive)); return original(url, init); };
+    });
+    await page.route('https://api.jsonbin.io/**', async route => {
+        keepalive.push(...await page.evaluate(() => window.keepaliveFlags.splice(0)));
         uploads.push(route.request().postDataJSON().projects.map(project => project.name));
         return route.fulfill({ json: { metadata: { id: 'test-bin' } } });
     });
@@ -652,10 +659,17 @@ test('an edit waiting for auto-sync is uploaded when the page is closed', async 
     await addProject(page, '关闭前新增');
     expect(await page.evaluate(() => AppState.autoSyncTimer !== null)).toBe(true);
     expect(uploads).toEqual([]);
-    // Leaving the page sends the upload at once (as a keepalive request) instead of dropping the 5 s timer.
-    // A reload is used because request interception cannot observe requests that outlive a closed page.
-    await page.reload();
+    // Leaving the page sends the upload at once, as a keepalive request the browser completes after the page is gone,
+    // instead of dropping the 5 s timer. The unload events are dispatched directly: request interception cannot
+    // reliably observe requests from a page that is really being torn down.
+    const asked = await page.evaluate(() => {
+        const event = new Event('beforeunload', { cancelable: true });
+        window.dispatchEvent(event);
+        return event.defaultPrevented;
+    });
+    expect(asked).toBe(false); // small enough to outlive the page, so there is no "leave site?" prompt
     await expect.poll(() => uploads).toEqual([['关闭前新增']]);
+    expect(keepalive).toEqual([true]);
     // Moving the tab to the background does the same.
     await addProject(page, '切到后台前新增');
     await page.evaluate(() => {
@@ -665,4 +679,135 @@ test('an edit waiting for auto-sync is uploaded when the page is closed', async 
     await expect.poll(() => uploads.length).toBe(2);
     expect(uploads[1]).toEqual(['关闭前新增', '切到后台前新增']);
     expect(await page.evaluate(() => AppState.autoSyncTimer)).toBeNull();
+});
+
+test('the theme follows the system until toggled, then persists and reaches other tabs', async ({ browser }) => {
+    const context = await browser.newContext({ colorScheme: 'light' });
+    const page = await context.newPage();
+    const theme = target => target.evaluate(() => document.documentElement.dataset.theme);
+    const surface = target => target.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    await enter(page);
+    expect(await theme(page)).toBe('light');
+    const lightSurface = await surface(page);
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await expect.poll(() => theme(page)).toBe('dark');
+    expect(await surface(page)).not.toBe(lightSurface);
+
+    const other = await context.newPage();
+    await other.goto('/');
+    await page.locator('#themeToggle').click();
+    expect(await theme(page)).toBe('light');
+    await expect.poll(() => theme(other)).toBe('light');
+    // An explicit choice wins over the system setting, including on the next load before the app script runs.
+    await page.reload();
+    expect(await theme(page)).toBe('light');
+    expect(await page.evaluate(() => localStorage.getItem('gantt_theme'))).toBe('light');
+    // Native date and time controls follow the theme instead of staying white on dark.
+    await page.locator('#themeToggle').click();
+    expect(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe('dark');
+    await context.close();
+});
+
+test('confirmation dialogs trap focus, close with Escape, and default to the safe action', async ({ page }) => {
+    await enter(page); await addProject(page, '待删除项目');
+    await page.locator('.project-menu').click();
+    await page.locator('#deleteProject').click();
+    await expect(page.locator('#dialogModal')).toHaveClass(/active/);
+    await expect(page.locator('#dialogCancel')).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(page.locator('#dialogConfirm')).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(page.locator('#dialogCancel')).toBeFocused();
+    // Escape closes only the dialog; the form underneath stays open and nothing is deleted.
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#dialogModal')).not.toHaveClass(/active/);
+    await expect(page.locator('#projectModal')).toHaveClass(/active/);
+    await expect(page.locator('#deleteProject')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Enter'); // focus is on "取消"
+    await expect(page.locator('#dialogModal')).not.toHaveClass(/active/);
+    expect(await page.evaluate(() => AppState.data.projects.length)).toBe(1);
+    await page.locator('#deleteProject').click();
+    await page.locator('#dialogConfirm').click();
+    await expect(page.locator('.project-item')).toHaveCount(0);
+    await expect(page.locator('#emptyTitle')).toHaveText('开始管理你的项目');
+});
+
+test('a large chart stays small in the DOM, and zoom keeps the date under the pointer', async ({ page }) => {
+    await page.setViewportSize({ width: 1400, height: 800 });
+    await page.goto('/');
+    await seedProfile(page, '大型档案', [{ id: 'large-project', name: '大型项目', tasks: Array.from({ length: 200 }, (_, index) => (
+        { id: `task-${index}`, name: `示例任务 ${index + 1}`, start: [index === 0 ? -170 : index % 150, '09:00'], end: [index === 0 ? 195 : index % 150 + 4, '18:00'] })) }]);
+    await page.locator('#loginUsername').fill('大型档案');
+    await page.locator('#loginBtn').click();
+    await page.locator('.project-item').click();
+    await expect(page.locator('.gantt-task-row')).toHaveCount(200);
+    // 200 rows across a year used to need about 80,000 elements, most of them grid lines.
+    const size = await page.evaluate(() => ({ chart: document.querySelectorAll('#ganttCard *').length,
+        perRow: document.querySelector('.gantt-task-row').querySelectorAll('*').length, cells: document.querySelectorAll('.timeline-cell').length }));
+    expect(size.cells).toBeGreaterThan(360);
+    expect(size.perRow).toBeLessThan(25);
+    expect(size.chart).toBeLessThan(200 * 25 + size.cells * 3 + 100);
+
+    // The header stays in place when the rows scroll vertically.
+    const headerTop = () => page.locator('#ganttHeader').evaluate(header => Math.round(header.getBoundingClientRect().top));
+    const top = await headerTop();
+    await page.locator('#ganttViewport').evaluate(viewport => { viewport.scrollTop = 3000; });
+    expect(await headerTop()).toBe(top);
+
+    // Ctrl + wheel zooms anywhere on the chart, around the pointer.
+    const box = await page.locator('#ganttViewport').boundingBox();
+    const pointer = { x: box.x + 900, y: box.y + 300 };
+    const dateAtPointer = () => page.evaluate(x => {
+        const viewport = document.getElementById('ganttViewport');
+        const offset = x - viewport.getBoundingClientRect().left - UI.timeline.infoWidth;
+        return UI.cellsToDate((viewport.scrollLeft + offset) / UI.timeline.cellWidth, UI.timeline.range).getTime();
+    }, pointer.x);
+    await page.mouse.move(pointer.x, pointer.y);
+    const before = await dateAtPointer();
+    await page.keyboard.down('Control');
+    for (let i = 0; i < 5; i++) await page.mouse.wheel(0, -100);
+    await page.keyboard.up('Control');
+    await expect.poll(() => page.evaluate(() => AppState.zoomLevel)).toBeGreaterThan(1.2);
+    // Within a small fraction of a day: scroll positions are whole pixels.
+    expect(Math.abs(await dateAtPointer() - before)).toBeLessThan(86400000 / 20);
+    // A plain wheel over the rows scrolls instead of zooming.
+    const zoom = await page.evaluate(() => AppState.zoomLevel);
+    await page.mouse.wheel(0, 300);
+    expect(await page.evaluate(() => AppState.zoomLevel)).toBe(zoom);
+});
+
+test('on a phone the sidebar is a drawer, and edit controls do not depend on hover', async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true });
+    const page = await context.newPage();
+    await enter(page);
+    const sidebarLeft = () => page.locator('#sidebar').evaluate(sidebar => Math.round(sidebar.getBoundingClientRect().right));
+    expect(await sidebarLeft()).toBeLessThanOrEqual(0);
+    await page.locator('#sidebarToggle').click();
+    await expect.poll(sidebarLeft).toBeGreaterThan(200);
+    await page.locator('#addProjectBtn').click();
+    await page.locator('#projectName').fill('手机项目');
+    await page.locator('#saveProject').click();
+    // Creating a project opens it; the drawer stays open until something is chosen from it.
+    await expect(page.locator('.project-menu')).toBeVisible();
+    expect(await page.locator('.project-menu').evaluate(button => getComputedStyle(button).opacity)).toBe('1');
+    await expect(page.locator('#logoutBtn')).toBeVisible();
+    await page.locator('.project-item').click();
+    await expect.poll(sidebarLeft).toBeLessThanOrEqual(0);
+    await expect(page.locator('#currentProjectName')).toHaveText('手机项目');
+    // Nothing overflows the screen horizontally.
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await context.close();
+});
+
+test('the summary explains an empty state that is not the first run', async ({ page }) => {
+    await enter(page);
+    await expect(page.locator('#emptyTitle')).toHaveText('开始管理你的项目');
+    await expect(page.locator('#emptyAddProject')).toBeVisible();
+    await addProject(page); await addTask(page);
+    await page.locator('.task-checkbox').click();
+    await page.locator('#summaryViewEntry').click();
+    await expect(page.locator('#emptyTitle')).toHaveText('没有未完成的任务');
+    await expect(page.locator('#emptyAddProject')).toBeHidden();
+    await expect(page.locator('#ganttCard')).toBeHidden();
 });
