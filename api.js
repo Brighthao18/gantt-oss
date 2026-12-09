@@ -84,6 +84,51 @@ const CloudAPI = {
         };
     },
 
+    // 单次请求的最长等待时间
+    requestTimeoutMs: 15000,
+
+    // 带 keepalive 的请求在页面关闭后仍会完成，但浏览器限制其总大小为 64KB。
+    // UTF-16 的每个码元在 UTF-8 中最多占 3 字节，按此保守估算。
+    keepaliveLimit: 60 * 1024,
+    canOutlivePage(body) {
+        return body.length * 3 <= this.keepaliveLimit;
+    },
+
+    /**
+     * 发起请求并解析 JSON。超时后中止；失败时给出可读的原因：
+     * 网关返回 HTML 或纯文本（502、429 等）时，不能让 JSON 解析错误掩盖真正的状态码。
+     */
+    async requestJson(url, options, failureMessage) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), this.requestTimeoutMs);
+        try {
+            let response;
+            let text;
+            try {
+                response = await fetch(url, { ...options, signal: controller.signal });
+                text = await response.text();
+            } catch (error) {
+                throw new Error(controller.signal.aborted
+                    ? `${failureMessage}：请求超时，请检查网络后重试`
+                    : `${failureMessage}：网络连接失败`);
+            }
+            let body = null;
+            try {
+                body = JSON.parse(text);
+            } catch (error) {
+                // 非 JSON 响应，下面按状态码处理
+            }
+            if (!response.ok) {
+                const detail = body && typeof body.message === 'string' ? body.message : '';
+                throw new Error(detail || `${failureMessage}（HTTP ${response.status}）`);
+            }
+            if (body === null) throw new Error(`${failureMessage}：服务返回的内容无法识别`);
+            return body;
+        } finally {
+            clearTimeout(timer);
+        }
+    },
+
     /**
      * 创建新的 Bin
      */
@@ -96,7 +141,8 @@ const CloudAPI = {
         const binName = `gantt-${Date.now()}`;
         const storageKey = this.getBinIdKey();
 
-        const response = await fetch(`${this.baseUrl}/b`, {
+        const body = JSON.stringify(data);
+        const result = await this.requestJson(`${this.baseUrl}/b`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -104,16 +150,11 @@ const CloudAPI = {
                 'X-Bin-Name': binName,
                 'X-Bin-Private': 'true'
             },
-            body: JSON.stringify(data)
-        });
-
-        if (!response.ok) {
-            const error = await response.json();
-            throw new Error(error.message || '创建存储失败');
-        }
-
-        const result = await response.json();
-        const binId = result.metadata.id;
+            body,
+            keepalive: this.canOutlivePage(body)
+        }, '创建存储失败');
+        const binId = result.metadata?.id;
+        if (typeof binId !== 'string' || !binId) throw new Error('创建存储失败：服务未返回 Bin ID');
         localStorage.setItem(storageKey, binId);
         if (storageKey === this.getBinIdKey()) this.binId = binId;
         return result;
@@ -145,19 +186,12 @@ const CloudAPI = {
             throw new Error('未配置 API Key 或 Bin ID');
         }
 
-        const response = await fetch(`${this.baseUrl}/b/${this.binId}/latest`, {
+        const result = await this.requestJson(`${this.baseUrl}/b/${this.binId}/latest`, {
             method: 'GET',
             headers: {
                 'X-Master-Key': this.apiKey
             }
-        });
-
-        if (!response.ok) {
-            const error = await response.json();
-            throw new Error(error.message || '读取数据失败');
-        }
-
-        const result = await response.json();
+        }, '读取数据失败');
         return this.validateData(result.record);
     },
 
@@ -174,70 +208,17 @@ const CloudAPI = {
             return this.createBin(data);
         }
 
-        const response = await fetch(`${this.baseUrl}/b/${this.binId}`, {
+        const body = JSON.stringify(data);
+        return this.requestJson(`${this.baseUrl}/b/${this.binId}`, {
             method: 'PUT',
             headers: {
                 'Content-Type': 'application/json',
                 'X-Master-Key': this.apiKey
             },
-            body: JSON.stringify(data)
-        });
-
-        if (!response.ok) {
-            const error = await response.json();
-            throw new Error(error.message || '保存数据失败');
-        }
-
-        return response.json();
+            body,
+            keepalive: this.canOutlivePage(body)
+        }, '保存数据失败');
     },
-
-    /**
-     * 同步数据（智能合并）
-     */
-    async syncData(localData) {
-        try {
-            if (!this.isConfigured()) {
-                // 未配置时仅使用本地存储
-                return { success: true, data: localData, synced: false };
-            }
-
-            if (!this.binId) {
-                // 首次同步，创建新 Bin
-                await this.createBin(localData);
-                // 注册到主控 Bin
-                await this.registerToMasterBin();
-                return { success: true, data: localData, synced: true, message: '已创建云端存储' };
-            }
-
-            // 读取云端数据
-            const cloudData = await this.readData();
-
-            // 简单合并策略：使用最新修改的数据
-            const localTime = localData.lastModified || 0;
-            const cloudTime = cloudData.lastModified || 0;
-
-            if (localTime > cloudTime) {
-                // 本地数据更新，上传到云端
-                await this.updateData(localData);
-                return { success: true, data: localData, synced: true, message: '已同步到云端' };
-            } else if (cloudTime > localTime) {
-                // 云端数据更新，下载到本地
-                return { success: true, data: cloudData, synced: true, message: '已从云端同步' };
-            } else {
-                // 数据相同，无需同步
-                return { success: true, data: localData, synced: true, message: '数据已是最新' };
-            }
-        } catch (error) {
-            console.error('同步失败:', error);
-            return { success: false, data: localData, synced: false, error: error.message };
-        }
-    },
-
-    /**
-     * 主控 Bin ID（用于存储所有用户的 Bin ID 列表）
-     * Worker 会从这个 Bin 读取所有用户的 Bin ID
-     */
-    MASTER_BIN_ID: null, // 将在首次创建时设置
 
     /**
      * 注册当前用户的 Bin ID 到主控 Bin
@@ -259,12 +240,9 @@ const CloudAPI = {
             }
 
             // 读取主控 Bin 当前数据
-            const response = await fetch(`${this.baseUrl}/b/${masterBinId}/latest`, {
+            const data = await this.requestJson(`${this.baseUrl}/b/${masterBinId}/latest`, {
                 headers: { 'X-Master-Key': apiKey }
-            });
-
-            if (!response.ok) throw new Error(`读取主控 Bin 失败: ${response.status}`);
-            const data = await response.json();
+            }, '读取主控 Bin 失败');
             const binIds = Array.isArray(data.record) ? data.record : data.record?.binIds;
             if (!Array.isArray(binIds) || binIds.some(id => typeof id !== 'string')) {
                 throw new Error('主控 Bin 数据格式无效');
@@ -275,15 +253,14 @@ const CloudAPI = {
                 binIds.push(binId);
 
                 // 更新主控 Bin
-                const update = await fetch(`${this.baseUrl}/b/${masterBinId}`, {
+                await this.requestJson(`${this.baseUrl}/b/${masterBinId}`, {
                     method: 'PUT',
                     headers: {
                         'Content-Type': 'application/json',
                         'X-Master-Key': apiKey
                     },
                     body: JSON.stringify({ binIds, lastUpdated: Date.now() })
-                });
-                if (!update.ok) throw new Error(`更新主控 Bin 失败: ${update.status}`);
+                }, '更新主控 Bin 失败');
 
                 console.log('已注册到主控 Bin');
             }
@@ -300,9 +277,11 @@ const CloudAPI = {
         if (!this.apiKey) {
             throw new Error('未配置 API Key');
         }
+        // 没有当前档案时不发请求：否则结果会写入名为 "null" 的存储键
         const storageKey = this.getProfileKey('master_bin_id');
+        if (!storageKey) throw new Error('请先选择本地档案');
 
-        const response = await fetch(`${this.baseUrl}/b`, {
+        const result = await this.requestJson(`${this.baseUrl}/b`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -311,14 +290,9 @@ const CloudAPI = {
                 'X-Bin-Private': 'true'
             },
             body: JSON.stringify({ binIds: [], createdAt: Date.now() })
-        });
-
-        if (!response.ok) {
-            throw new Error('创建主控 Bin 失败');
-        }
-
-        const result = await response.json();
-        const masterBinId = result.metadata.id;
+        }, '创建主控 Bin 失败');
+        const masterBinId = result.metadata?.id;
+        if (typeof masterBinId !== 'string' || !masterBinId) throw new Error('创建主控 Bin 失败：服务未返回 Bin ID');
         localStorage.setItem(storageKey, masterBinId);
         return masterBinId;
     }

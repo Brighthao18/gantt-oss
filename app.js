@@ -182,70 +182,212 @@ const AppState = {
     autoSyncTimer: null,
     autoSyncDelay: 5000, // 5秒后自动同步
 
+    // 云端操作排队执行：自动同步、手动上传和下载不会同时读写同一个 Bin，
+    // 首次同步时也不会因两次并发上传而创建两个 Bin。
+    syncChain: Promise.resolve(),
+    activeSyncs: 0,
+
+    runSync(operation) {
+        this.activeSyncs++;
+        const run = this.syncChain.then(operation);
+        this.syncChain = run.catch(() => {});
+        return run.finally(() => { this.activeSyncs--; });
+    },
+
     cancelAutoSync() {
         clearTimeout(this.autoSyncTimer);
         this.autoSyncTimer = null;
+    },
+
+    setSyncStatus(text, { disabled = false, syncing = false } = {}) {
+        const statusEl = document.getElementById('autoSyncStatus');
+        const textEl = statusEl?.querySelector('.sync-text');
+        if (!statusEl || !textEl) return;
+        statusEl.classList.toggle('disabled', disabled);
+        statusEl.classList.toggle('syncing', syncing);
+        textEl.textContent = text;
+    },
+
+    // 上传本页数据（含通知邮箱，供提醒服务读取）。档案在等待期间被切换时放弃，返回 false。
+    async upload(profile) {
+        if (UserManager.getCurrentUser() !== profile || this.profile !== profile) return false;
+        CloudAPI.init();
+        await CloudAPI.updateData(this.uploadPayload());
+        if (UserManager.getCurrentUser() !== profile) return false;
+        // 注册到主控 Bin（用于邮件提醒服务发现用户）
+        await CloudAPI.registerToMasterBin();
+        return true;
+    },
+
+    uploadPayload() {
+        return {
+            ...this.data,
+            notificationEmail: CloudAPI.getProfileSetting('notification_email') || null
+        };
     },
 
     scheduleAutoSync() {
         // 清除之前的定时器
         this.cancelAutoSync();
         // 只为本页数据所属的档案上传；其他标签页已切换档案时，云端配置属于另一个档案
-        const profile = this.profile;
-        if (profile !== UserManager.getCurrentUser()) return;
-
-        const statusEl = document.getElementById('autoSyncStatus');
-        const textEl = statusEl?.querySelector('.sync-text');
+        if (this.profile !== UserManager.getCurrentUser()) return;
 
         // 如果已配置云端同步，5秒后自动上传
         if (CloudAPI.isConfigured()) {
-            if (statusEl) {
-                statusEl.classList.remove('disabled');
-                textEl.textContent = '等待同步...';
-            }
-
-            this.autoSyncTimer = setTimeout(async () => {
-                this.autoSyncTimer = null;
-                if (UserManager.getCurrentUser() !== profile) return;
-                try {
-                    if (statusEl) {
-                        statusEl.classList.add('syncing');
-                        textEl.textContent = '正在同步...';
-                    }
-
-                    CloudAPI.init();
-                    const dataToUpload = {
-                        ...this.data,
-                        notificationEmail: CloudAPI.getProfileSetting('notification_email') || null
-                    };
-                    await CloudAPI.updateData(dataToUpload);
-                    if (UserManager.getCurrentUser() !== profile) return;
-                    await CloudAPI.registerToMasterBin();
-
-                    if (statusEl) {
-                        statusEl.classList.remove('syncing');
-                        textEl.textContent = '已同步 ✓';
-                    }
-                    console.log('自动同步完成');
-                } catch (error) {
-                    console.error('自动同步失败:', error);
-                    if (statusEl) {
-                        statusEl.classList.remove('syncing');
-                        textEl.textContent = '同步失败';
-                    }
-                }
-            }, this.autoSyncDelay);
+            this.setSyncStatus('等待同步...');
+            this.autoSyncTimer = setTimeout(() => this.runAutoSync(), this.autoSyncDelay);
         } else {
-            if (statusEl) {
-                statusEl.classList.add('disabled');
-                textEl.textContent = '未配置云端';
-            }
+            this.setSyncStatus('未配置云端', { disabled: true });
         }
+    },
+
+    runAutoSync() {
+        this.cancelAutoSync();
+        const profile = this.profile;
+        return this.runSync(async () => {
+            if (UserManager.getCurrentUser() !== profile || this.profile !== profile) return;
+            try {
+                this.setSyncStatus('正在同步...', { syncing: true });
+                if (await this.upload(profile)) this.setSyncStatus('已同步 ✓');
+            } catch (error) {
+                console.error('自动同步失败:', error);
+                this.setSyncStatus('同步失败');
+            }
+        });
+    },
+
+    // 页面即将关闭或转入后台：立即发出等待中的自动同步，而不是让它随页面一起消失。
+    // 返回 true 表示仍有修改可能来不及送达（数据过大无法使用 keepalive，或排在另一个请求之后）。
+    flushPendingSync() {
+        if (this.autoSyncTimer === null) return false;
+        if (!CloudAPI.isConfigured() || this.profile !== UserManager.getCurrentUser()) {
+            this.cancelAutoSync();
+            return false;
+        }
+        const queuedBehindAnother = this.activeSyncs > 0;
+        const outlivesPage = CloudAPI.canOutlivePage(JSON.stringify(this.uploadPayload()));
+        this.runAutoSync();
+        return queuedBehindAnother || !outlivesPage;
     }
 };
 
-// Local data is saved immediately. A pending cloud upload may not finish when
-// closing the page; the sync indicator is the authoritative completion status.
+// ==========================================
+// 浏览器到期提醒
+// ==========================================
+
+// 页面打开期间检查到期任务并提醒。页面关闭后浏览器不会运行本页脚本，
+// 那时的提醒只能由邮件服务承担。
+const Reminders = {
+    CHECK_INTERVAL_MS: 30 * 60 * 1000,
+    MAX_NOTIFICATIONS: 5,
+
+    logKey(profile) {
+        return `gantt_reminder_log_${profile}`;
+    },
+
+    dueText(days) {
+        return days === 0 ? '今天到期' : days === 1 ? '明天到期' : `${days} 天后到期`;
+    },
+
+    // 今天应提醒的任务：未完成、启用提醒并勾选浏览器通知、距截止日的天数是所选的提前天数之一
+    collectDue(data, now = new Date()) {
+        const due = [];
+        for (const project of data?.projects || []) {
+            for (const task of project.tasks || []) {
+                const reminder = task.reminder;
+                if (UI.isTaskCompleted(task) || !reminder?.enabled || reminder.methods?.browser === false) continue;
+                const end = DateUtils.parse(task.endDate);
+                if (!Number.isFinite(end.getTime())) continue;
+                const daysUntilDue = DateUtils.daysBetween(now, end);
+                const timing = Array.isArray(reminder.timing) ? reminder.timing : [1];
+                if (timing.includes(daysUntilDue)) {
+                    due.push({ key: `${task.id}:${daysUntilDue}`, task, projectName: project.name, daysUntilDue });
+                }
+            }
+        }
+        return due.sort((a, b) => a.daysUntilDue - b.daysUntilDue);
+    },
+
+    // 当天已提醒过的任务，按档案记录；多个标签页共用，避免重复提醒
+    readLog(profile, today) {
+        try {
+            const log = JSON.parse(localStorage.getItem(this.logKey(profile)));
+            if (log && log.date === today && Array.isArray(log.keys)) return log;
+        } catch (error) {
+            // 记录损坏时按当天尚未提醒处理
+        }
+        return { date: today, keys: [] };
+    },
+
+    check(now = new Date()) {
+        const profile = AppState.profile;
+        if (!profile || !AppState.data || profile !== UserManager.getCurrentUser()) return [];
+        const today = DateUtils.toInputValue(now).slice(0, 10);
+        const log = this.readLog(profile, today);
+        const fresh = this.collectDue(AppState.data, now).filter(item => !log.keys.includes(item.key));
+        if (fresh.length === 0) return fresh;
+
+        this.show(fresh);
+        log.keys.push(...fresh.map(item => item.key));
+        try {
+            localStorage.setItem(this.logKey(profile), JSON.stringify(log));
+        } catch (error) {
+            console.error('保存提醒记录失败:', error);
+        }
+        return fresh;
+    },
+
+    isSupported() {
+        return typeof Notification !== 'undefined';
+    },
+
+    show(items) {
+        const describe = item => `${item.task.name}（${this.dueText(item.daysUntilDue)}）`;
+        if (this.isSupported() && Notification.permission === 'granted') {
+            try {
+                items.slice(0, this.MAX_NOTIFICATIONS).forEach(item => new Notification(`任务提醒：${item.task.name}`, {
+                    body: `${item.projectName} · ${this.dueText(item.daysUntilDue)}`,
+                    tag: `gantt-${item.key}`
+                }));
+                if (items.length > this.MAX_NOTIFICATIONS) {
+                    new Notification(`另有 ${items.length - this.MAX_NOTIFICATIONS} 个任务即将到期`, { tag: 'gantt-more' });
+                }
+                return;
+            } catch (error) {
+                // 部分移动浏览器不允许页面直接创建通知，改用页内提示
+            }
+        }
+        const names = items.slice(0, 3).map(describe).join('、');
+        UI.showToast(items.length > 3 ? `${names} 等 ${items.length} 个任务即将到期` : `任务提醒：${names}`, 'info', 10000);
+    },
+
+    // 须在用户操作（如点击保存）中调用
+    requestPermission() {
+        if (!this.isSupported() || Notification.permission !== 'default') return;
+        try {
+            const request = Notification.requestPermission();
+            if (request && typeof request.then === 'function') request.then(() => this.check()).catch(() => {});
+        } catch (error) {
+            // 不支持请求权限时保持页内提示
+        }
+    },
+
+    permissionHint() {
+        const scope = '仅在本页面打开时提醒；页面关闭后请使用邮件通知。';
+        if (!this.isSupported()) return `此浏览器不支持系统通知，到期时改为页内提示。${scope}`;
+        if (Notification.permission === 'denied') return `系统通知已被浏览器拦截，到期时改为页内提示；可在地址栏的网站设置中重新允许。${scope}`;
+        if (Notification.permission === 'default') return `保存任务时会请求通知权限。${scope}`;
+        return scope;
+    },
+
+    start() {
+        setInterval(() => this.check(), this.CHECK_INTERVAL_MS);
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) this.check();
+        });
+        this.check();
+    }
+};
 
 // ==========================================
 // UI 控制器
@@ -305,6 +447,7 @@ const UI = {
             reminderEnabled: document.getElementById('reminderEnabled'),
             reminderSettings: document.getElementById('reminderSettings'),
             reminderBrowser: document.getElementById('reminderBrowser'),
+            reminderBrowserHint: document.getElementById('reminderBrowserHint'),
             reminderEmail: document.getElementById('reminderEmail'),
             remind0: document.getElementById('remind0'),
             remind1: document.getElementById('remind1'),
@@ -1459,6 +1602,7 @@ const UI = {
             resetReminderSettings();
         }
 
+        this.elements.reminderBrowserHint.textContent = Reminders.permissionHint();
         modal.classList.add('active');
         this.elements.taskName.focus();
     },
@@ -1495,28 +1639,45 @@ const UI = {
         if (this.elements.remind3.checked) reminder.timing.push(3);
         if (this.elements.remind7.checked) reminder.timing.push(7);
         if (this.elements.remindCustom.checked) {
-            reminder.timing.push(parseInt(this.elements.remindCustomDays.value));
+            const days = this.parseDayCount(this.elements.remindCustomDays.value);
+            if (days === null) {
+                this.showToast('自定义提醒天数须为 1 到 365 之间的整数', 'warning');
+                this.elements.remindCustomDays.focus();
+                return;
+            }
+            if (!reminder.timing.includes(days)) reminder.timing.push(days);
         }
 
         // 任务重复（循环任务）
-        const recurrence = this.elements.taskRecurrence.value === 'custom'
-            ? parseInt(this.elements.recurrenceCustomDays.value)
-            : parseInt(this.elements.taskRecurrence.value);
+        const customRecurrence = this.elements.taskRecurrence.value === 'custom';
+        const recurrence = customRecurrence
+            ? this.parseDayCount(this.elements.recurrenceCustomDays.value)
+            : parseInt(this.elements.taskRecurrence.value) || 0;
+        if (recurrence === null) {
+            this.showToast('自定义重复周期须为 1 到 365 之间的整数', 'warning');
+            this.elements.recurrenceCustomDays.focus();
+            return;
+        }
 
         if (!name) {
             this.showToast('请输入任务名称', 'warning');
             return;
         }
 
-        if (!startDate || !endDate) {
+        const start = DateUtils.parse(startDate);
+        const end = DateUtils.parse(endDate);
+        if (!startDate || !endDate || !Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime())) {
             this.showToast('请选择日期', 'warning');
             return;
         }
 
-        if (new Date(startDate) > new Date(endDate)) {
+        if (start > end) {
             this.showToast('结束日期不能早于开始日期', 'warning');
             return;
         }
+
+        // 勾选浏览器通知时，在这次点击中请求权限（浏览器要求由用户操作触发）
+        if (reminder.enabled && reminder.methods.browser) Reminders.requestPermission();
 
         if (id) {
             // 编辑现有任务
@@ -1545,6 +1706,13 @@ const UI = {
         AppState.save();
         this.closeTaskModal();
         this.render();
+        Reminders.check();
+    },
+
+    // 天数输入：1 到 365 之间的整数，否则返回 null（空值、小数和 NaN 不能写入任务）
+    parseDayCount(value) {
+        const days = Number(String(value).trim());
+        return Number.isInteger(days) && days >= 1 && days <= 365 ? days : null;
     },
 
     deleteTask() {
@@ -1715,21 +1883,11 @@ const UI = {
         btn.disabled = true;
 
         try {
-            // 更新云端API的BinId（可能切换了用户）
-            CloudAPI.init();
+            // 手动上传取代等待中的自动同步，并排在进行中的云端操作之后
+            AppState.cancelAutoSync();
+            if (!await AppState.runSync(() => AppState.upload(profile))) return;
 
-            // 上传数据时包含通知邮箱
-            const dataToUpload = {
-                ...AppState.data,
-                notificationEmail: CloudAPI.getProfileSetting('notification_email') || null
-            };
-
-            await CloudAPI.updateData(dataToUpload);
-            if (UserManager.getCurrentUser() !== profile) return;
-
-            // 注册到主控 Bin（用于邮件提醒服务发现用户）
-            await CloudAPI.registerToMasterBin();
-
+            AppState.setSyncStatus('已同步 ✓');
             this.showToast('已上传到云端', 'success');
         } catch (error) {
             this.showToast('上传失败: ' + error.message, 'error');
@@ -1753,11 +1911,13 @@ const UI = {
         btn.disabled = true;
 
         try {
-            // 更新云端API的BinId（可能切换了用户）
-            CloudAPI.init();
-
-            const cloudData = await CloudAPI.readData();
-            if (UserManager.getCurrentUser() !== profile) return;
+            // 排在进行中的上传之后读取，避免读到即将被覆盖的旧内容
+            const cloudData = await AppState.runSync(() => {
+                if (UserManager.getCurrentUser() !== profile) return null;
+                CloudAPI.init();
+                return CloudAPI.readData();
+            });
+            if (UserManager.getCurrentUser() !== profile || AppState.profile !== profile) return;
 
             if (cloudData) {
                 // 下载会整体替换本地数据：本地已有项目时先确认，云端较旧时特别提示
@@ -1776,8 +1936,11 @@ const UI = {
                     }
                 }
 
+                // 本地已与云端一致，等待中的自动上传不再需要
+                AppState.cancelAutoSync();
                 AppState.data = cloudData;
                 DataStore.save(AppState.data, profile);
+                AppState.setSyncStatus('已同步 ✓');
 
                 // 更新当前项目（汇总视图不选中项目）
                 if (!AppState.isSummaryView && !AppState.getCurrentProject()) {
@@ -1947,14 +2110,15 @@ const UI = {
         return /^#[0-9a-f]{6}$/i.test(color) ? color : '#6366f1';
     },
 
-    showToast(message, type = 'success') {
+    showToast(message, type = 'success', duration = 3000) {
         const toast = document.createElement('div');
         toast.className = `toast ${type}`;
 
         const icons = {
             success: '✅',
             error: '❌',
-            warning: '⚠️'
+            warning: '⚠️',
+            info: '🔔'
         };
 
         toast.innerHTML = `
@@ -1967,7 +2131,7 @@ const UI = {
         setTimeout(() => {
             toast.style.animation = 'slideIn 0.3s ease reverse';
             setTimeout(() => toast.remove(), 300);
-        }, 3000);
+        }, duration);
     },
 
     // ==========================================
@@ -2012,6 +2176,7 @@ const UI = {
         } else {
             this.showToast(`欢迎回来，${username}！`, 'success');
         }
+        Reminders.check();
     },
 
     handleLogout() {
@@ -2039,13 +2204,8 @@ const UI = {
 
     updateUserDisplay() {
         const user = UserManager.getCurrentUser();
-        const statusEl = document.getElementById('autoSyncStatus');
-        const textEl = statusEl?.querySelector('.sync-text');
-        if (statusEl && textEl) {
-            statusEl.classList.toggle('disabled', !CloudAPI.isConfigured());
-            statusEl.classList.remove('syncing');
-            textEl.textContent = CloudAPI.isConfigured() ? '自动同步已启用' : '未配置云端';
-        }
+        if (CloudAPI.isConfigured()) AppState.setSyncStatus('自动同步已启用');
+        else AppState.setSyncStatus('未配置云端', { disabled: true });
 
         if (user) {
             this.elements.userName.textContent = user;
@@ -2078,7 +2238,8 @@ const UI = {
                 AppState.currentProjectId = null;
             }
             this.render();
-        } else if (event.key.endsWith(`_${profile}`)) {
+        } else if (['jsonbin_api_key', 'jsonbin_bin_id', 'notification_email', 'master_bin_id']
+            .some(name => event.key === `${name}_${profile}`)) {
             // 当前档案的云端同步设置在其他标签页被修改
             CloudAPI.init();
             this.updateUserDisplay();
@@ -2101,6 +2262,7 @@ const UI = {
         this.updateUserDisplay();
         this.render();
         this.showToast(profile ? `已在其他标签页切换到档案：${profile}` : '已在其他标签页退出登录', 'warning');
+        Reminders.check();
         return true;
     },
 
@@ -2624,6 +2786,18 @@ document.addEventListener('DOMContentLoaded', () => {
     // 其他标签页切换档案或修改数据时保持同步
     window.addEventListener('storage', (event) => UI.handleStorageChange(event));
 
+    // 关闭页面或转入后台时，立即发出等待中的自动同步。只有修改可能来不及送达时才提示确认。
+    window.addEventListener('beforeunload', (event) => {
+        if (AppState.flushPendingSync()) {
+            event.preventDefault();
+            event.returnValue = '';
+        }
+    });
+    window.addEventListener('pagehide', () => AppState.flushPendingSync());
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) AppState.flushPendingSync();
+    });
+
     // 检查登录状态
     UI.checkLoginStatus();
 
@@ -2631,18 +2805,8 @@ document.addEventListener('DOMContentLoaded', () => {
     if (UserManager.isLoggedIn()) {
         AppState.init();
         UI.render();
-
-        // 更新自动同步状态显示
-        const statusEl = document.getElementById('autoSyncStatus');
-        const textEl = statusEl?.querySelector('.sync-text');
-        if (statusEl && textEl) {
-            if (CloudAPI.isConfigured()) {
-                statusEl.classList.remove('disabled');
-                textEl.textContent = '自动同步已启用';
-            } else {
-                statusEl.classList.add('disabled');
-                textEl.textContent = '未配置云端';
-            }
-        }
+        UI.updateUserDisplay();
     }
+
+    Reminders.start();
 });

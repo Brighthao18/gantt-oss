@@ -9,19 +9,20 @@ process.env.TZ = 'America/New_York';
 const [apiSource, appSource] = await Promise.all(['api.js', 'app.js']
     .map(name => readFile(new URL(`../../${name}`, import.meta.url), 'utf8')));
 
-function setup(initial = {}) {
+function setup(initial = {}, fetch = async () => { throw new Error('Unexpected network request'); }) {
     const values = new Map(Object.entries(initial));
     const localStorage = { getItem: key => values.get(key) ?? null,
         setItem: (key, value) => values.set(String(key), String(value)), removeItem: key => values.delete(key) };
-    const context = vm.createContext({ localStorage, setTimeout, clearTimeout,
+    const context = vm.createContext({ localStorage, setTimeout, clearTimeout, AbortController,
         document: { addEventListener() {}, getElementById: () => null },
-        fetch: async () => { throw new Error('Unexpected network request'); }, console: { log() {}, error() {} } });
-    vm.runInContext(`${apiSource}\n${appSource}\nglobalThis.app = { DateUtils, DataStore, AppState, UI, CloudAPI };`, context);
+        fetch, console: { log() {}, error() {} } });
+    vm.runInContext(`${apiSource}\n${appSource}\nglobalThis.app = { DateUtils, DataStore, AppState, UI, CloudAPI, Reminders };`, context);
     const { app } = context;
     // These tests cover data logic; rendering and toasts need the page and are covered by browser tests.
+    const toasts = [];
     app.UI.render = () => {};
-    app.UI.showToast = () => {};
-    return { ...app, values, localStorage };
+    app.UI.showToast = (message, type) => { toasts.push([type, message]); };
+    return { ...app, values, localStorage, toasts, context };
 }
 const local = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 
@@ -183,5 +184,93 @@ test('saves go to the profile that owns the loaded data after another tab switch
     assert.equal(values.has('gantt_data_profile-two'), false);
     // No upload is scheduled with the other profile's cloud settings.
     assert.equal(AppState.autoSyncTimer, null);
+    AppState.cancelAutoSync();
+});
+
+test('custom day counts must be whole numbers from 1 to 365', () => {
+    const { UI } = setup();
+    assert.deepEqual(['1', ' 14 ', '365'].map(value => UI.parseDayCount(value)), [1, 14, 365]);
+    for (const invalid of ['', '0', '366', '-3', '2.5', 'abc', 'NaN']) assert.equal(UI.parseDayCount(invalid), null);
+});
+
+test('browser reminders pick incomplete tasks due on a chosen day and fire once per day', () => {
+    const { AppState, Reminders, toasts, values } = setup({ gantt_current_user: 'profile-one' });
+    const now = new Date(2026, 9, 6, 10, 0);
+    const task = (id, endDate, patch = {}) => ({ id, name: `Task ${id}`, startDate: '2026-10-01T09:00', endDate,
+        reminder: { enabled: true, methods: { browser: true, email: false }, timing: [0, 1] }, ...patch });
+    AppState.init();
+    AppState.data.projects = [{ id: 'p', name: 'Project', tasks: [
+        task('today', '2026-10-06T23:30'), task('tomorrow', '2026-10-07T00:10'), task('later', '2026-10-09T09:00'),
+        task('done', '2026-10-06T09:00', { completed: true }), task('legacy-done', '2026-10-06T09:00', { progress: 100 }),
+        task('off', '2026-10-06T09:00', { reminder: { enabled: false, methods: { browser: true }, timing: [0] } }),
+        task('email-only', '2026-10-06T09:00', { reminder: { enabled: true, methods: { browser: false, email: true }, timing: [0] } }),
+        task('invalid', 'invalid-date')
+    ] }];
+    // Arrays created inside the vm context have another realm's prototype; compare plain strings instead.
+    const ids = items => items.map(item => `${item.task.id}:${item.daysUntilDue}`).join(',');
+    assert.equal(ids(Reminders.collectDue(AppState.data, now)), 'today:0,tomorrow:1');
+
+    // No Notification API here, so reminders fall back to one in-page message.
+    assert.equal(ids(Reminders.check(now)), 'today:0,tomorrow:1');
+    assert.equal(toasts.length, 1);
+    assert.match(toasts[0][1], /Task today（今天到期）、Task tomorrow（明天到期）/);
+    assert.equal(Reminders.check(now).length, 0);
+    assert.equal(toasts.length, 1);
+    assert.deepEqual(JSON.parse(values.get('gantt_reminder_log_profile-one')).keys, ['today:0', 'tomorrow:1']);
+    // The next day, the task due then is announced again as "today".
+    assert.equal(ids(Reminders.check(new Date(2026, 9, 7, 8, 0))), 'tomorrow:0');
+});
+
+test('cloud operations run one at a time, so a first sync cannot create two bins', async () => {
+    const calls = [];
+    let active = 0;
+    let maxActive = 0;
+    const { AppState, CloudAPI, values } = setup({ gantt_current_user: 'profile-one' }, async (url, init) => {
+        calls.push(`${init.method || 'GET'} ${url.replace('https://api.jsonbin.io/v3', '')}`);
+        active++; maxActive = Math.max(maxActive, active);
+        await new Promise(resolve => setTimeout(resolve, 5));
+        active--;
+        return Response.json({ metadata: { id: 'test-bin' }, record: { projects: [] } });
+    });
+    CloudAPI.saveConfig('test-key');
+    AppState.init();
+    AppState.data.projects.push({ id: 'p', name: 'Project', tasks: [] });
+    AppState.save();
+    assert.notEqual(AppState.autoSyncTimer, null);
+    // The debounced upload fires while a manual upload is requested.
+    const auto = AppState.runAutoSync();
+    const manual = AppState.runSync(() => AppState.upload('profile-one'));
+    assert.equal(AppState.autoSyncTimer, null);
+    await Promise.all([auto, manual]);
+    assert.equal(maxActive, 1);
+    assert.deepEqual(calls, ['POST /b', 'PUT /b/test-bin']);
+    assert.equal(values.get('jsonbin_bin_id_profile-one'), 'test-bin');
+    assert.equal(AppState.activeSyncs, 0);
+});
+
+test('a pending upload is sent when the page closes, and only unsendable changes ask for confirmation', async () => {
+    const sent = [];
+    const { AppState, CloudAPI } = setup({ gantt_current_user: 'profile-one' }, async (url, init) => {
+        sent.push({ method: init.method, keepalive: init.keepalive, projects: JSON.parse(init.body).projects.length });
+        return Response.json({ metadata: { id: 'test-bin' } });
+    });
+    AppState.init();
+    assert.equal(AppState.flushPendingSync(), false); // nothing pending
+
+    CloudAPI.saveConfig('test-key', 'test-bin');
+    AppState.data.projects.push({ id: 'p', name: 'Project', tasks: [] });
+    AppState.save();
+    assert.equal(AppState.flushPendingSync(), false); // small payload outlives the page
+    assert.equal(AppState.autoSyncTimer, null);
+    await AppState.syncChain;
+    assert.deepEqual(sent, [{ method: 'PUT', keepalive: true, projects: 1 }]);
+
+    // Too large for a keepalive request: the page asks before closing.
+    AppState.data.projects[0].tasks = Array.from({ length: 400 }, (_, index) => ({ id: `t${index}`, name: '示例任务',
+        startDate: '2026-10-05T09:00', endDate: '2026-10-06T09:00', notes: '备注'.repeat(40) }));
+    AppState.save();
+    assert.equal(AppState.flushPendingSync(), true);
+    await AppState.syncChain;
+    assert.equal(sent[1].keepalive, false);
     AppState.cancelAutoSync();
 });

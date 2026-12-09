@@ -553,3 +553,87 @@ test('the chart opens at today, keeps the viewed date across re-renders, and poi
     expect(state.today).toBe(true);
     expect(state.scrollLeft).toBe(home);
 });
+
+test('custom reminder and recurrence days are validated before a task is saved', async ({ page }) => {
+    await enter(page); await addProject(page);
+    const [start, end] = await futureDates(page);
+    await page.locator('#addTaskBtn').click();
+    await page.locator('#taskName').fill('校验任务');
+    await page.locator('#startDate').fill(start);
+    await page.locator('#endDate').fill(end);
+    await page.locator('#taskRecurrence').selectOption('custom');
+    await page.locator('#recurrenceCustomDays').fill('');
+    await page.locator('#saveTask').click();
+    await expect(page.locator('.toast-message').filter({ hasText: '自定义重复周期' })).toBeVisible();
+    await expect(page.locator('#taskModal')).toHaveClass(/active/);
+    await page.locator('#recurrenceCustomDays').fill('10');
+    await page.locator('#reminderEnabled').check();
+    await page.locator('#remindCustom').check();
+    await page.locator('#remindCustomDays').fill('400');
+    await page.locator('#saveTask').click();
+    await expect(page.locator('.toast-message').filter({ hasText: '自定义提醒天数' })).toBeVisible();
+    expect(await page.evaluate(() => AppState.getCurrentProject().tasks.length)).toBe(0);
+    await page.locator('#remindCustomDays').fill('5');
+    await page.locator('#saveTask').click();
+    await expect(page.locator('#taskModal')).not.toHaveClass(/active/);
+    expect(await page.evaluate(() => { const task = AppState.getCurrentProject().tasks[0]; return [task.recurrence, task.reminder.timing]; }))
+        .toEqual([10, [1, 5]]);
+});
+
+test('browser reminders ask for permission on save and notify once for tasks due on a chosen day', async ({ page }) => {
+    await page.addInitScript(() => {
+        window.shownNotifications = [];
+        window.Notification = class {
+            static permission = 'default';
+            static requestPermission() { window.Notification.permission = 'granted'; return Promise.resolve('granted'); }
+            constructor(title, options) { window.shownNotifications.push(`${title}｜${options.body}`); }
+        };
+    });
+    await enter(page); await addProject(page, '提醒项目');
+    const tomorrow = await page.evaluate(() => {
+        const date = new Date(); date.setDate(date.getDate() + 1);
+        return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
+    });
+    await page.locator('#addTaskBtn').click();
+    await page.locator('#taskName').fill('明天交报告');
+    await page.locator('#startDate').fill(`${tomorrow}T09:00`);
+    await page.locator('#endDate').fill(`${tomorrow}T18:00`);
+    await page.locator('#reminderEnabled').check();
+    await expect(page.locator('#reminderBrowserHint')).toContainText('保存任务时会请求通知权限');
+    await expect(page.locator('#reminderBrowserHint')).toContainText('仅在本页面打开时提醒');
+    await page.locator('#saveTask').click();
+    await expect.poll(() => page.evaluate(() => window.shownNotifications)).toEqual(['任务提醒：明天交报告｜提醒项目 · 明天到期']);
+    // Reloading, or checking again, does not repeat today's reminder.
+    await page.reload();
+    await page.evaluate(() => Reminders.check());
+    expect(await page.evaluate(() => window.shownNotifications)).toEqual([]);
+    // A completed task is not announced.
+    await page.evaluate(() => { localStorage.removeItem('gantt_reminder_log_示例档案'); AppState.data.projects[0].tasks[0].completed = true; });
+    expect(await page.evaluate(() => Reminders.check().length)).toBe(0);
+});
+
+test('an edit waiting for auto-sync is uploaded when the page is closed', async ({ page }) => {
+    const uploads = [];
+    await page.route('https://api.jsonbin.io/**', route => {
+        uploads.push(route.request().postDataJSON().projects.map(project => project.name));
+        return route.fulfill({ json: { metadata: { id: 'test-bin' } } });
+    });
+    await enter(page);
+    await page.evaluate(() => CloudAPI.saveConfig('test-key', 'test-bin'));
+    await addProject(page, '关闭前新增');
+    expect(await page.evaluate(() => AppState.autoSyncTimer !== null)).toBe(true);
+    expect(uploads).toEqual([]);
+    // Leaving the page sends the upload at once (as a keepalive request) instead of dropping the 5 s timer.
+    // A reload is used because request interception cannot observe requests that outlive a closed page.
+    await page.reload();
+    await expect.poll(() => uploads).toEqual([['关闭前新增']]);
+    // Moving the tab to the background does the same.
+    await addProject(page, '切到后台前新增');
+    await page.evaluate(() => {
+        Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+        document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await expect.poll(() => uploads.length).toBe(2);
+    expect(uploads[1]).toEqual(['关闭前新增', '切到后台前新增']);
+    expect(await page.evaluate(() => AppState.autoSyncTimer)).toBeNull();
+});
