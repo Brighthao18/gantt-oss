@@ -119,3 +119,63 @@ test('user registry rejects non-array data and deduplicates bins', async t => {
     t.mock.method(globalThis, 'fetch', async () => Response.json({ record: { binIds: 'invalid' } }));
     await assert.rejects(worker.getUserBins({ MASTER_BIN_ID: 'test-master' }), /数据格式无效/);
 });
+
+test('a due reminder is sent once per day and step', () => {
+    const sent = task({ id: 'sent', lastDueReminderKey: '2026-10-06:0' });
+    const yesterday = task({ id: 'yesterday', lastDueReminderKey: '2026-10-05:1' });
+    const results = worker.findTasksNeedingReminder(data([task(), sent, yesterday]), now);
+    assert.deepEqual(results.map(item => [item.id, item.reminderKey]),
+        [['task-one', '2026-10-06:0'], ['yesterday', '2026-10-06:0']]);
+});
+
+test('a run records sent reminders without overwriting edits made during the run', async t => {
+    t.mock.timers.enable({ apis: ['Date'], now });
+    const initial = { notificationEmail: 'you@example.com', projects: [{ id: 'project-one', name: 'Sample project', tasks: [
+        task({ id: 'due', name: 'Due task' }),
+        task({ id: 'fails', name: 'Provider failure' }),
+        task({ id: 'overdue', name: 'Overdue task', endDate: '2026-10-01T09:00' }),
+        task({ id: 'deleted', name: 'Deleted during run' })
+    ] }] };
+    // While the Worker was sending, the browser renamed a task, removed one, and added another.
+    const latest = structuredClone(initial);
+    latest.lastModified = 123;
+    latest.projects[0].tasks = latest.projects[0].tasks.filter(item => item.id !== 'deleted');
+    latest.projects[0].tasks[0].name = 'Renamed in the browser';
+    latest.projects[0].tasks.push(task({ id: 'added', name: 'Added in the browser', endDate: '2026-12-01T09:00' }));
+
+    const emails = [];
+    let reads = 0;
+    let saved;
+    let stored;
+    t.mock.method(globalThis, 'fetch', async (url, init = {}) => {
+        assert.ok(init.signal instanceof AbortSignal);
+        if (url.startsWith('https://api.resend.com/')) {
+            const subject = JSON.parse(init.body).subject;
+            if (subject.includes('Provider failure')) return new Response('', { status: 500 });
+            emails.push(subject);
+            return Response.json({ id: 'test-message' });
+        }
+        if (init.method === 'PUT') { saved = JSON.parse(init.body); return Response.json({}); }
+        return Response.json({ record: structuredClone(stored ?? (++reads === 1 ? initial : latest)) });
+    });
+
+    const results = await worker.handleScheduled({ ...env, USER_BINS: 'test-bin' });
+    assert.deepEqual([results.reminded, results.overdueReminded, results.errors.length], [2, 1, 1]);
+    assert.equal(emails.length, 3);
+    assert.match(results.errors[0].error, /HTTP 500$/);
+
+    const byId = Object.fromEntries(saved.projects[0].tasks.map(item => [item.id, item]));
+    assert.deepEqual(Object.keys(byId), ['due', 'fails', 'overdue', 'added']);
+    assert.equal(saved.lastModified, 123);
+    assert.equal(byId.due.name, 'Renamed in the browser');
+    assert.equal(byId.due.lastDueReminderKey, '2026-10-06:0');
+    assert.equal(byId.fails.lastDueReminderKey, undefined); // not sent, so it is retried on the next run
+    assert.equal(byId.overdue.lastOverdueReminderDate, now.toISOString());
+    assert.equal(byId.added.lastDueReminderKey, undefined);
+
+    // A second run on the same day reads the saved record: only the failed reminder is retried.
+    emails.length = 0; stored = saved;
+    const again = await worker.handleScheduled({ ...env, USER_BINS: 'test-bin' });
+    assert.deepEqual(emails, []);
+    assert.deepEqual([again.reminded, again.overdueReminded, again.errors.length], [0, 0, 1]);
+});
