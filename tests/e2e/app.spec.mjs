@@ -43,14 +43,21 @@ async function seedProfile(page, profile, projects) {
                 startDate: at(start), endDate: at(end), color: '#6366f1', completed: false, recurrence: 0, ...task })) })) }));
     }, [profile, projects]);
 }
-// Header label of the cell containing each bar's left edge, in display order.
+// Header label of the cell that contains each bar's left edge on screen, in display order.
 function barStartLabels(page) {
     return page.evaluate(() => {
         const cells = [...document.querySelectorAll('#timelineHeader .timeline-cell')];
+        const origin = cells[0].getBoundingClientRect().left;
         const cellWidth = cells[0].getBoundingClientRect().width;
         return [...document.querySelectorAll('.gantt-bar')].map(bar =>
-            cells[Math.floor(parseFloat(bar.style.left) / cellWidth + 1e-6)].querySelector('.day-num').textContent);
+            cells[Math.floor((bar.getBoundingClientRect().left - origin) / cellWidth + 1e-6)].querySelector('.day-num').textContent);
     });
+}
+// Confirmations are in-page dialogs, not native confirm() boxes.
+async function logout(page) {
+    await page.locator('#logoutBtn').click();
+    await page.locator('#dialogConfirm').click();
+    await expect(page.locator('#loginModal')).toHaveClass(/active/);
 }
 
 test('local use creates and persists tasks, changes views, completes and deletes tasks', async ({ page }) => {
@@ -72,8 +79,12 @@ test('local use creates and persists tasks, changes views, completes and deletes
     await page.locator('.task-checkbox').click();
     await expect(page.locator('.task-name')).toHaveClass(/completed/);
     await page.locator('.task-name').click();
-    page.once('dialog', dialog => dialog.accept());
     await page.locator('#deleteTask').click();
+    await expect(page.locator('#dialogTitle')).toHaveText('删除任务“文献整理”？');
+    await page.locator('#dialogCancel').click();
+    await expect(page.locator('#taskModal')).toHaveClass(/active/);
+    await page.locator('#deleteTask').click();
+    await page.locator('#dialogConfirm').click();
     await expect(page.locator('.task-name')).toHaveCount(0);
     expect(errors).toEqual([]);
     expect(external).toEqual([]);
@@ -110,8 +121,7 @@ test('settings, data, and pending uploads remain isolated when switching profile
     await page.locator('#notificationEmail').fill('you@example.com');
     await page.locator('#saveSettings').click();
     await expect(page.locator('#settingsModal')).not.toHaveClass(/active/);
-    page.once('dialog', dialog => dialog.accept());
-    await page.locator('#logoutBtn').click();
+    await logout(page);
     await page.locator('#loginUsername').fill('档案乙'); await page.locator('#loginBtn').click();
     await page.locator('#settingsBtn').click();
     await expect(page.locator('#jsonbinApiKey')).toHaveValue('');
@@ -205,15 +215,15 @@ test('configured upload and download round-trip fictional project data', async (
     cloud.projects[0].name = '云端示例项目';
     // Downloading replaces local data, so it asks first and warns when the cloud copy is older.
     cloud.lastModified = 1;
-    let prompt = '';
-    page.once('dialog', dialog => { prompt = dialog.message(); return dialog.dismiss(); });
     await page.locator('#downloadBtn').click();
+    await expect(page.locator('#dialogDetails li')).toHaveCount(3);
+    await expect(page.locator('#dialogDetails')).toContainText('1 个项目');
+    await expect(page.locator('#dialogDetails .dialog-warning')).toContainText('云端数据比本地旧');
+    await page.keyboard.press('Escape');
     await expect(page.locator('.toast-message').filter({ hasText: '已取消下载' })).toBeVisible();
-    expect(prompt).toContain('1 个项目');
-    expect(prompt).toContain('云端数据比本地旧');
     await expect(page.locator('.project-name')).toHaveText('本地示例项目');
-    page.once('dialog', dialog => dialog.accept());
     await page.locator('#downloadBtn').click();
+    await page.locator('#dialogConfirm').click();
     await expect(page.locator('.project-name')).toHaveText('云端示例项目');
     expect(await page.evaluate(() => DataStore.load().projects[0].name)).toBe('云端示例项目');
 });
@@ -231,7 +241,7 @@ test('a delayed download cannot overwrite another profile after logout', async (
     await page.evaluate(() => CloudAPI.saveConfig('test-key', 'test-bin'));
     await page.locator('#downloadBtn').click();
     await expect.poll(() => requested).toBe(true);
-    page.once('dialog', dialog => dialog.accept()); await page.locator('#logoutBtn').click();
+    await logout(page);
     await page.locator('#loginUsername').fill('档案乙'); await page.locator('#loginBtn').click();
     release();
     await expect(page.locator('#downloadBtn')).toBeEnabled();
@@ -253,7 +263,7 @@ test('bars start in the header cell of their start date in every view, with zoom
         const starts = [-2, 20].map(days => { const date = new Date(); date.setDate(date.getDate() + days); return date; });
         const label = date => `${date.getMonth() + 1}/${date.getDate()}`;
         const monday = date => { const day = new Date(date); day.setDate(day.getDate() - (day.getDay() + 6) % 7); return day; };
-        return { day: starts.map(label), week: starts.map(date => label(monday(date))), month: starts.map(date => `${date.getMonth() + 1}月`) };
+        return { day: starts.map(date => `${date.getDate()}`), week: starts.map(date => label(monday(date))), month: starts.map(date => `${date.getMonth() + 1}月`) };
     });
     for (const [title, select] of [['汇总视图', null], ['示例时间轴', '.project-item']]) {
         if (select) await page.locator(select).click();
@@ -266,20 +276,28 @@ test('bars start in the header cell of their start date in every view, with zoom
         await expect(page.locator('#timelineHeader .timeline-cell.today')).toHaveCount(1);
     }
 
+    // Zooming changes one CSS variable: the same elements are resized, none are rebuilt, and bars stay on their dates.
+    await page.evaluate(() => { window.barBeforeZoom = document.querySelector('.gantt-bar'); });
     await page.locator('#timelineHeader').hover();
     await page.mouse.wheel(0, -200);
     await expect.poll(() => page.evaluate(() => AppState.zoomLevel)).toBeGreaterThan(1);
-    const [headerCell, gridCell] = await page.evaluate(() => ['#timelineHeader .timeline-cell', '.grid-line']
-        .map(selector => document.querySelector(selector).getBoundingClientRect().width));
-    expect(headerCell).toBeGreaterThan(40);
-    expect(gridCell).toBe(headerCell);
+    const zoomed = await page.evaluate(() => ({
+        sameElement: document.querySelector('.gantt-bar') === window.barBeforeZoom,
+        headerCell: document.querySelector('#timelineHeader .timeline-cell').getBoundingClientRect().width,
+        variable: parseFloat(getComputedStyle(document.getElementById('ganttCanvas')).getPropertyValue('--cell-w')),
+        gridCells: document.querySelectorAll('.grid-line').length }));
+    expect(zoomed.sameElement).toBe(true);
+    expect(zoomed.headerCell).toBeGreaterThan(40);
+    expect(zoomed.variable).toBe(zoomed.headerCell);
+    expect(zoomed.gridCells).toBe(0);
     expect(await barStartLabels(page)).toEqual(expected.day);
 
-    // Rows follow the header after it scrolls and after the chart re-renders.
-    await page.locator('#timelineHeader').evaluate(header => { header.scrollLeft = 120; });
+    // The scroll position survives a re-render.
+    await page.locator('#ganttViewport').evaluate(viewport => { viewport.scrollLeft = 120; });
+    await expect.poll(() => page.evaluate(() => UI.positionedScrollLeft !== 120 && Boolean(UI.timelineAnchor))).toBe(true);
+    await page.waitForTimeout(50);
     await page.locator('[data-view="day"]').click();
-    expect(await page.evaluate(() => [...document.querySelectorAll('.task-timeline')].map(row => row.scrollLeft)))
-        .toEqual([120, 120]);
+    expect(await page.locator('#ganttViewport').evaluate(viewport => viewport.scrollLeft)).toBe(120);
 
     await page.locator('#summaryViewEntry').click();
     await page.locator('#timelineHeader').hover();
@@ -337,9 +355,11 @@ test('overdue tasks are extended from today, and completing a recurring one cont
     await expect(page.locator('.project-name')).toHaveText(['过期项目']);
     const late = page.locator('.overdue-task-item[data-task-id="late"]');
     await late.locator('[data-days="1"]').click();
-    page.once('dialog', dialog => dialog.accept('0'));
     await late.locator('[data-action="custom"]').click();
-    await expect(page.locator('.toast-message').filter({ hasText: '1 到 365' })).toBeVisible();
+    await page.locator('#dialogInput').fill('0');
+    await page.locator('#dialogConfirm').click();
+    await expect(page.locator('#dialogError')).toContainText('1 到 365');
+    await page.locator('#dialogCancel').click();
     await expect(late.locator('.overdue-action-btn.active')).toHaveText('+1天');
     await page.locator('.overdue-task-item[data-task-id="weekly"] [data-action="complete"]').click();
     await page.locator('#confirmOverdue').click();
@@ -361,8 +381,7 @@ test('a profile switch in another tab is followed instead of overwriting either 
     const second = await context.newPage();
     await second.goto('/');
     await expect(second.locator('#userName')).toHaveText('档案甲');
-    second.once('dialog', dialog => dialog.accept());
-    await second.locator('#logoutBtn').click();
+    await logout(second);
     await expect(first.locator('#loginModal')).toHaveClass(/active/);
     await second.locator('#loginUsername').fill('档案乙');
     await second.locator('#loginBtn').click();
@@ -452,25 +471,23 @@ test('a local backup file restores a profile, including on a fresh origin, and n
     // Restoring replaces existing data only after confirmation.
     await page.evaluate(() => { AppState.data.projects[0].name = '之后改名'; AppState.data.projects[0].tasks = []; AppState.save(); UI.render(); });
     const file = { name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(text) };
-    let prompt = '';
-    page.once('dialog', dialog => { prompt = dialog.message(); return dialog.dismiss(); });
     await page.locator('#importBackupFile').setInputFiles(file);
-    await expect.poll(() => prompt).toContain('1 个项目、0 个任务');
-    expect(prompt).toContain('1 个项目、1 个任务');
+    await expect(page.locator('#dialogDetails li').first()).toContainText('当前：1 个项目、0 个任务');
+    await expect(page.locator('#dialogDetails li').last()).toContainText('备份：1 个项目、1 个任务');
+    await page.locator('#dialogCancel').click();
     await expect(page.locator('.project-name')).toHaveText(['之后改名']);
 
     await page.locator('#importBackupFile').setInputFiles({ ...file, buffer: Buffer.from('{"projects":"invalid"}') });
     await expect(page.locator('.toast-message').filter({ hasText: '格式无效' })).toBeVisible();
     expect(await page.evaluate(() => DataStore.load().projects[0].name)).toBe('之后改名');
 
-    page.once('dialog', dialog => dialog.accept());
     await page.locator('#importBackupFile').setInputFiles(file);
+    await page.locator('#dialogConfirm').click();
     await expect(page.locator('.project-name')).toHaveText(['备份项目']);
     expect(await page.evaluate(() => DataStore.load().projects[0].tasks[0].name)).toBe('备份任务');
 
     // A profile on another origin starts empty; the stored record copied from the old site restores it without a prompt.
-    page.once('dialog', dialog => dialog.accept());
-    await page.locator('#logoutBtn').click();
+    await logout(page);
     await page.locator('#loginUsername').fill('新站点档案'); await page.locator('#loginBtn').click();
     await page.locator('#importBackupFile').setInputFiles({ ...file, buffer: Buffer.from(JSON.stringify(backup.data)) });
     await expect(page.locator('.project-name')).toHaveText(['备份项目']);
@@ -511,41 +528,53 @@ test('the chart opens at today, keeps the viewed date across re-renders, and poi
     await page.locator('#loginUsername').fill('定位档案');
     await page.locator('#loginBtn').click();
     const view = () => page.evaluate(() => {
-        const header = document.getElementById('timelineHeader');
-        const frame = header.getBoundingClientRect();
-        const inView = element => { const box = element?.getBoundingClientRect(); return Boolean(box) && box.left >= frame.left && box.right <= frame.right; };
-        return { scrollLeft: header.scrollLeft, today: inView(header.querySelector('.timeline-cell.today')),
-            rows: [...document.querySelectorAll('.task-timeline')].map(row => row.scrollLeft),
+        const viewport = document.getElementById('ganttViewport');
+        // The visible part of the timeline: the viewport minus the fixed task column.
+        const frame = viewport.getBoundingClientRect();
+        const left = document.querySelector('.gantt-corner').getBoundingClientRect().right;
+        const inView = element => { const box = element?.getBoundingClientRect(); return Boolean(box) && box.left >= left && box.right <= frame.right; };
+        return { scrollLeft: viewport.scrollLeft, today: inView(document.querySelector('.timeline-cell.today')),
             bars: Object.fromEntries([...document.querySelectorAll('.gantt-bar')].map(bar => [bar.dataset.taskId, inView(bar)])),
-            hints: [...document.querySelectorAll('.bar-hint.visible')].map(hint => hint.textContent.trim()) };
+            hints: [...document.querySelectorAll('.bar-hint.visible')].map(hint => `${hint.classList.contains('bar-hint-left') ? '<' : '>'}${hint.textContent.trim()}`) };
     });
-    const farLabel = await page.evaluate(() => { const date = new Date(); date.setDate(date.getDate() + 120); return `${date.getMonth() + 1}/${date.getDate()} ▶`; });
+    const farLabel = await page.evaluate(() => {
+        const date = new Date(); date.setDate(date.getDate() + 120);
+        const day = `${date.getMonth() + 1}/${date.getDate()}`;
+        return `>${date.getFullYear() === new Date().getFullYear() ? day : `${date.getFullYear()}/${day}`}`;
+    });
 
     // The timeline starts months before today; the view opens on today, not at the start.
     let state = await view();
     expect(state.scrollLeft).toBeGreaterThan(1000);
     expect(state.today).toBe(true);
-    expect(state.rows).toEqual([state.scrollLeft, state.scrollLeft, state.scrollLeft]);
     expect(state.bars).toMatchObject({ soon: true, far: false });
     expect(state.hints).toEqual([farLabel]);
     await expect(page.locator('.task-project')).toHaveText(['示例定位项目', '示例定位项目', '示例定位项目']);
     const home = state.scrollLeft;
 
+    // The header and the task column stay fixed while the timeline scrolls under them.
+    const fixed = () => page.evaluate(() => ['.gantt-corner', '.task-info', '.timeline-group span'].map(selector => {
+        const box = document.querySelector(selector).getBoundingClientRect(); return [Math.round(box.left), Math.round(box.top)]; }));
+    const before = await fixed();
+    await page.locator('#ganttViewport').evaluate(viewport => { viewport.scrollLeft += 200; });
+    expect((await fixed()).slice(0, 2)).toEqual(before.slice(0, 2));
+    await page.locator('#todayBtn').click();
+
     // The hint scrolls to its bar without leaving the summary view.
     await page.locator('.bar-hint.visible').click();
     await expect.poll(async () => (await view()).bars.far).toBe(true);
     await expect(page.locator('#currentProjectName')).toHaveText('汇总视图');
-    expect((await view()).hints.some(hint => hint.startsWith('◀'))).toBe(true);
+    expect((await view()).hints.some(hint => hint.startsWith('<'))).toBe(true);
     await page.locator('#todayBtn').click();
     expect((await view()).scrollLeft).toBe(home);
 
     // A position the user scrolled to survives view switches, including a view too narrow to scroll.
-    await page.locator('#timelineHeader').evaluate(header => { header.scrollLeft += 400; });
-    await expect.poll(() => page.evaluate(() => Boolean(UI.timelineAnchor) && UI.positionedScrollLeft !== document.getElementById('timelineHeader').scrollLeft)).toBe(true);
+    await page.locator('#ganttViewport').evaluate(viewport => { viewport.scrollLeft += 400; });
+    await expect.poll(() => page.evaluate(() => Boolean(UI.timelineAnchor) && UI.positionedScrollLeft !== document.getElementById('ganttViewport').scrollLeft)).toBe(true);
+    await page.waitForTimeout(50);
     for (const mode of ['week', 'month', 'day']) await page.locator(`[data-view="${mode}"]`).click();
     state = await view();
     expect(Math.abs(state.scrollLeft - (home + 400))).toBeLessThanOrEqual(1);
-    expect(state.rows).toEqual([state.scrollLeft, state.scrollLeft, state.scrollLeft]);
 
     // Another project starts at today again.
     await page.locator('.project-item').click();

@@ -4,113 +4,186 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="color-scheme" content="dark light">
     <title>研究生项目管理 - 甘特图</title>
     <meta name="description" content="面向研究生的课程和科研项目管理工具，甘特图可视化进度追踪">
     <link rel="stylesheet" href="styles.css">
+    <!-- 在首次绘制前确定深色或浅色主题，避免闪烁 -->
+    <script src="theme.js"></script>
 </head>
 
 <body>
+    <!-- 图标集：界面中以 <svg class="icon"><use href="#i-名称"></use></svg> 引用 -->
+    <svg class="icon-sprite" aria-hidden="true" focusable="false">
+        <symbol id="i-logo" viewBox="0 0 24 24"><path d="M7 7h9" /><path d="M5 12h10" /><path d="M10 17h9" /></symbol>
+        <symbol id="i-summary" viewBox="0 0 24 24"><path d="M4 4v14a2 2 0 0 0 2 2h14" /><path d="M8 8h7" /><path d="M8 12h11" /><path d="M8 16h4" /></symbol>
+        <symbol id="i-project" viewBox="0 0 24 24"><path d="M3 7.5a2 2 0 0 1 2-2h4.2l2 2.5H19a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></symbol>
+        <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14" /><path d="M5 12h14" /></symbol>
+        <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20l1-4.5L16.2 4.3a2 2 0 0 1 2.8 0l.7.7a2 2 0 0 1 0 2.8L8.5 19z" /><path d="M14 6.5l3.5 3.5" /></symbol>
+        <symbol id="i-upload" viewBox="0 0 24 24"><path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 10.5a3.75 3.75 0 0 1-.5 7.47" /><path d="M12 12v8" /><path d="M9 15l3-3 3 3" /></symbol>
+        <symbol id="i-download" viewBox="0 0 24 24"><path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 10.5a3.75 3.75 0 0 1-.5 7.47" /><path d="M12 12v8" /><path d="M9 17l3 3 3-3" /></symbol>
+        <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 4v11" /><path d="M8 11l4 4 4-4" /><path d="M5 19.5h14" /></symbol>
+        <symbol id="i-restore" viewBox="0 0 24 24"><path d="M12 15V4" /><path d="M8 8l4-4 4 4" /><path d="M5 19.5h14" /></symbol>
+        <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h8" /><path d="M17 7h3" /><circle cx="14.5" cy="7" r="2.25" /><path d="M4 17h3" /><path d="M12 17h8" /><circle cx="9.5" cy="17" r="2.25" /></symbol>
+        <symbol id="i-today" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.5" /><circle cx="12" cy="12" r="1.5" /><path d="M12 2.5v3" /><path d="M12 18.5v3" /><path d="M2.5 12h3" /><path d="M18.5 12h3" /></symbol>
+        <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3" /><circle cx="8.5" cy="9.5" r="1.5" /><path d="M21 15.5l-4.5-4.5L7 20" /></symbol>
+        <symbol id="i-logout" viewBox="0 0 24 24"><path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4" /><path d="M15 16l4-4-4-4" /><path d="M19 12H9" /></symbol>
+        <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12" /><path d="M18 6L6 18" /></symbol>
+        <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" /></symbol>
+        <symbol id="i-success" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M8 12.5l3 3 5-6" /></symbol>
+        <symbol id="i-warning" viewBox="0 0 24 24"><path d="M12 4l9 15.5H3z" /><path d="M12 10v4" /><path d="M12 16.9v.2" /></symbol>
+        <symbol id="i-error" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M9 9l6 6" /><path d="M15 9l-6 6" /></symbol>
+        <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15z" /><path d="M10 20.5a2.2 2.2 0 0 0 4 0" /></symbol>
+        <symbol id="i-repeat" viewBox="0 0 24 24"><path d="M4 11V9a3 3 0 0 1 3-3h11" /><path d="M15 3l3 3-3 3" /><path d="M20 13v2a3 3 0 0 1-3 3H6" /><path d="M9 21l-3-3 3-3" /></symbol>
+        <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5" /><path d="M4 7.5l8 6 8-6" /></symbol>
+        <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" /><path d="M12 2.5V5" /><path d="M12 19v2.5" /><path d="M2.5 12H5" /><path d="M19 12h2.5" /><path d="M5.3 5.3l1.8 1.8" /><path d="M16.9 16.9l1.8 1.8" /><path d="M18.7 5.3l-1.8 1.8" /><path d="M7.1 16.9l-1.8 1.8" /></symbol>
+        <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a7 7 0 1 0 10.5 10.5z" /></symbol>
+        <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16" /><path d="M4 12h16" /><path d="M4 17h16" /></symbol>
+        <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="M14.5 6l-6 6 6 6" /></symbol>
+        <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="M9.5 6l6 6-6 6" /></symbol>
+        <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3.5 2" /></symbol>
+        <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5" /><path d="M5 20a7 7 0 0 1 14 0" /></symbol>
+        <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16" /><path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" /><path d="M6.5 7l1 12a1.5 1.5 0 0 0 1.5 1.4h6a1.5 1.5 0 0 0 1.5-1.4l1-12" /></symbol>
+        <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M4 13l2.5-7h11L20 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z" /><path d="M4 13h5l1 2.5h4l1-2.5h5" /></symbol>
+        <symbol id="i-question" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M9.5 9.5a2.5 2.5 0 1 1 3.6 2.2c-.7.4-1.1 1-1.1 1.8" /><path d="M12 16.9v.2" /></symbol>
+    </svg>
+
     <div class="app-container">
         <!-- 侧边栏 -->
-        <aside class="sidebar">
+        <aside class="sidebar" id="sidebar">
             <div class="sidebar-header">
-                <h1 class="logo">🎯 项目管理</h1>
+                <h1 class="logo">
+                    <span class="logo-mark"><svg class="icon" aria-hidden="true"><use href="#i-logo"></use></svg></span>
+                    <span>项目管理</span>
+                </h1>
                 <div class="user-info" id="userInfo">
-                    <span class="user-avatar" id="userAvatar">👤</span>
+                    <span class="user-avatar" id="userAvatar"></span>
                     <span class="user-name" id="userName">未登录</span>
-                    <button class="btn-icon btn-logout" id="logoutBtn" title="退出登录" style="display: none;">🚪</button>
+                    <button class="btn-icon btn-logout" id="logoutBtn" title="退出登录" aria-label="退出登录" hidden>
+                        <svg class="icon" aria-hidden="true"><use href="#i-logout"></use></svg>
+                    </button>
                 </div>
             </div>
-            <!-- 汇总视图入口 -->
-            <div class="summary-view-entry" id="summaryViewEntry" role="button" tabindex="0">
-                <span class="summary-icon">📊</span>
-                <span class="summary-name">汇总视图</span>
-            </div>
-            <div class="projects-section">
-                <div class="section-header">
-                    <span>📁 我的项目</span>
-                    <button class="btn-icon" id="addProjectBtn" title="新建项目">+</button>
+            <nav class="sidebar-nav">
+                <!-- 汇总视图入口 -->
+                <div class="summary-view-entry nav-item" id="summaryViewEntry" role="button" tabindex="0">
+                    <svg class="icon" aria-hidden="true"><use href="#i-summary"></use></svg>
+                    <span class="summary-name">汇总视图</span>
                 </div>
-                <ul class="project-list" id="projectList">
-                    <!-- 项目列表动态生成 -->
-                </ul>
-            </div>
+                <div class="projects-section">
+                    <div class="section-header">
+                        <span>我的项目</span>
+                        <button class="btn-icon" id="addProjectBtn" title="新建项目" aria-label="新建项目">
+                            <svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>
+                        </button>
+                    </div>
+                    <ul class="project-list" id="projectList">
+                        <!-- 项目列表动态生成 -->
+                    </ul>
+                </div>
+            </nav>
             <div class="sidebar-footer">
                 <div class="sync-buttons">
                     <button class="btn-sync" id="uploadBtn" title="上传到云端">
-                        <span class="sync-icon">☁️</span>
+                        <svg class="icon sync-icon" aria-hidden="true"><use href="#i-upload"></use></svg>
                         <span>上传云端</span>
                     </button>
                     <button class="btn-sync" id="downloadBtn" title="下载到本地">
-                        <span class="sync-icon">📥</span>
+                        <svg class="icon sync-icon" aria-hidden="true"><use href="#i-download"></use></svg>
                         <span>下载本地</span>
                     </button>
                 </div>
                 <div class="sync-buttons">
-                    <button class="btn-sync btn-backup" id="exportBackupBtn" title="把当前档案的项目和任务保存为 JSON 文件">
-                        <span class="sync-icon">💾</span>
+                    <button class="btn-sync" id="exportBackupBtn" title="把当前档案的项目和任务保存为 JSON 文件">
+                        <svg class="icon sync-icon" aria-hidden="true"><use href="#i-save"></use></svg>
                         <span>导出备份</span>
                     </button>
-                    <button class="btn-sync btn-backup" id="importBackupBtn" title="用 JSON 备份文件替换当前档案的数据">
-                        <span class="sync-icon">📂</span>
+                    <button class="btn-sync" id="importBackupBtn" title="用 JSON 备份文件替换当前档案的数据">
+                        <svg class="icon sync-icon" aria-hidden="true"><use href="#i-restore"></use></svg>
                         <span>恢复备份</span>
                     </button>
                     <input type="file" id="importBackupFile" accept="application/json,.json" hidden>
                 </div>
-                <div class="auto-sync-status" id="autoSyncStatus">
-                    <span class="sync-dot"></span>
-                    <span class="sync-text">自动同步已启用</span>
+                <div class="sidebar-status">
+                    <div class="auto-sync-status" id="autoSyncStatus">
+                        <span class="sync-dot"></span>
+                        <span class="sync-text">自动同步已启用</span>
+                    </div>
+                    <button class="btn-settings" id="settingsBtn" title="云端同步设置">
+                        <svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg>
+                        <span>设置</span>
+                    </button>
                 </div>
-                <button class="btn-settings" id="settingsBtn">⚙️ 设置</button>
             </div>
         </aside>
+        <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
 
         <!-- 主内容区 -->
         <main class="main-content">
             <!-- 顶部工具栏 -->
             <header class="toolbar">
                 <div class="toolbar-left">
+                    <button class="btn-tool btn-tool-icon sidebar-toggle" id="sidebarToggle" title="项目列表" aria-label="打开项目列表">
+                        <svg class="icon" aria-hidden="true"><use href="#i-menu"></use></svg>
+                    </button>
                     <h2 class="current-project-name" id="currentProjectName">选择一个项目</h2>
                 </div>
                 <div class="toolbar-right">
-                    <button class="btn-icon-text" id="todayBtn" title="把时间轴定位到今天">
-                        <span>📍</span>
+                    <button class="btn-tool btn-icon-text" id="todayBtn" title="把时间轴定位到今天">
+                        <svg class="icon" aria-hidden="true"><use href="#i-today"></use></svg>
                         <span>今天</span>
                     </button>
-                    <div class="view-controls">
+                    <div class="view-controls" role="group" aria-label="时间刻度">
                         <button class="btn-view active" data-view="day">日</button>
                         <button class="btn-view" data-view="week">周</button>
                         <button class="btn-view" data-view="month">月</button>
                     </div>
-                    <button class="btn-icon-text" id="exportBtn" title="导出甘特图">
-                        <span>📤</span>
+                    <button class="btn-tool btn-icon-text" id="exportBtn" title="导出甘特图">
+                        <svg class="icon" aria-hidden="true"><use href="#i-image"></use></svg>
                         <span>导出</span>
                     </button>
-                    <button class="btn-primary" id="addTaskBtn">+ 添加任务</button>
+                    <button class="btn-tool btn-tool-icon" id="themeToggle" title="切换深色 / 浅色" aria-label="切换深色或浅色主题">
+                        <svg class="icon icon-theme-dark" aria-hidden="true"><use href="#i-moon"></use></svg>
+                        <svg class="icon icon-theme-light" aria-hidden="true"><use href="#i-sun"></use></svg>
+                    </button>
+                    <button class="btn-primary btn-add-task" id="addTaskBtn">
+                        <svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>
+                        <span>添加任务</span>
+                    </button>
                 </div>
             </header>
 
             <!-- 甘特图区域 -->
             <div class="gantt-container" id="ganttContainer">
                 <div class="gantt-empty-state" id="emptyState">
-                    <div class="empty-icon">📊</div>
-                    <h3>开始管理你的项目</h3>
-                    <p>创建一个新项目或选择现有项目来查看甘特图</p>
-                    <button class="btn-primary" id="emptyAddProject">+ 创建第一个项目</button>
+                    <div class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#i-inbox"></use></svg></div>
+                    <h3 id="emptyTitle">开始管理你的项目</h3>
+                    <p id="emptyText">创建一个新项目或选择现有项目来查看甘特图</p>
+                    <button class="btn-primary" id="emptyAddProject">
+                        <svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>
+                        <span>创建第一个项目</span>
+                    </button>
                 </div>
 
-                <!-- 甘特图头部（时间轴） -->
-                <div class="gantt-header" id="ganttHeader" style="display: none;">
-                    <div class="gantt-task-header">任务名称</div>
-                    <div class="gantt-timeline-header" id="timelineHeader">
-                        <!-- 时间刻度动态生成 -->
-                    </div>
-                </div>
-
-                <!-- 甘特图主体 -->
-                <div class="gantt-body" id="ganttBody" style="display: none;">
-                    <div class="gantt-tasks" id="ganttTasks">
-                        <!-- 任务行动态生成 -->
+                <!-- 甘特图：整张图只有 ganttViewport 一个滚动容器，表头与左侧任务列用 sticky 固定 -->
+                <div class="gantt-card" id="ganttCard" hidden>
+                    <div class="gantt-viewport" id="ganttViewport">
+                        <div class="gantt-canvas" id="ganttCanvas">
+                            <div class="gantt-header" id="ganttHeader">
+                                <div class="gantt-corner gantt-task-header">任务</div>
+                                <div class="gantt-timeline-header" id="timelineHeader">
+                                    <!-- 年月分组与时间刻度动态生成 -->
+                                </div>
+                            </div>
+                            <div class="gantt-body" id="ganttBody">
+                                <div class="gantt-backdrop" id="ganttBackdrop"></div>
+                                <div class="gantt-tasks" id="ganttTasks">
+                                    <!-- 任务行动态生成 -->
+                                </div>
+                                <div class="gantt-fill"></div>
+                                <div class="gantt-today-line" id="todayLine"></div>
+                            </div>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -118,11 +191,11 @@
     </div>
 
     <!-- 任务编辑模态框 -->
-    <div class="modal-overlay" id="taskModal">
+    <div class="modal-overlay" id="taskModal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
         <div class="modal">
             <div class="modal-header">
                 <h3 id="modalTitle">添加任务</h3>
-                <button class="btn-close" id="closeModal" aria-label="关闭">&times;</button>
+                <button class="btn-close" id="closeModal" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg></button>
             </div>
             <form class="modal-body task-form-scrollable" id="taskForm">
                 <div class="form-group">
@@ -141,24 +214,18 @@
                 </div>
 
                 <div class="form-group">
-                    <label for="taskColor">颜色</label>
-                    <div class="color-picker" id="colorPicker">
-                        <button type="button" class="color-option active" data-color="#6366f1"
-                            style="background: #6366f1"></button>
-                        <button type="button" class="color-option" data-color="#8b5cf6"
-                            style="background: #8b5cf6"></button>
-                        <button type="button" class="color-option" data-color="#ec4899"
-                            style="background: #ec4899"></button>
-                        <button type="button" class="color-option" data-color="#14b8a6"
-                            style="background: #14b8a6"></button>
-                        <button type="button" class="color-option" data-color="#f59e0b"
-                            style="background: #f59e0b"></button>
-                        <button type="button" class="color-option" data-color="#ef4444"
-                            style="background: #ef4444"></button>
-                        <button type="button" class="color-custom" id="customColorBtn" title="自定义颜色">
-                            <span>🎨</span>
-                        </button>
-                        <input type="color" id="customColorPicker" style="display: none;">
+                    <span class="form-label" id="taskColorLabel">颜色</span>
+                    <div class="color-picker" id="colorPicker" role="group" aria-labelledby="taskColorLabel">
+                        <button type="button" class="color-option active" data-color="#6366f1" aria-label="靛蓝"></button>
+                        <button type="button" class="color-option" data-color="#8b5cf6" aria-label="紫色"></button>
+                        <button type="button" class="color-option" data-color="#ec4899" aria-label="粉色"></button>
+                        <button type="button" class="color-option" data-color="#f43f5e" aria-label="玫红"></button>
+                        <button type="button" class="color-option" data-color="#f59e0b" aria-label="琥珀"></button>
+                        <button type="button" class="color-option" data-color="#10b981" aria-label="翠绿"></button>
+                        <button type="button" class="color-option" data-color="#06b6d4" aria-label="青色"></button>
+                        <button type="button" class="color-option" data-color="#3b82f6" aria-label="蓝色"></button>
+                        <button type="button" class="color-custom" id="customColorBtn" title="自定义颜色" aria-label="自定义颜色"></button>
+                        <input type="color" id="customColorPicker" tabindex="-1" aria-hidden="true">
                     </div>
                 </div>
                 <div class="form-group">
@@ -168,7 +235,7 @@
 
                 <!-- 任务重复设置 -->
                 <div class="form-group">
-                    <label for="taskRecurrence">🔄 任务重复</label>
+                    <label for="taskRecurrence">任务重复</label>
                     <select id="taskRecurrence">
                         <option value="0">不重复（一次性任务）</option>
                         <option value="1">每天</option>
@@ -180,10 +247,9 @@
                         <option value="365">每年</option>
                         <option value="custom">自定义周期</option>
                     </select>
-                    <div class="custom-input-row" id="recurrenceCustomRow" style="display: none;">
+                    <div class="custom-input-row" id="recurrenceCustomRow" hidden>
                         <span>每</span>
-                        <input type="number" id="recurrenceCustomDays" min="1" max="365" value="14"
-                            style="width: 60px;">
+                        <input type="number" id="recurrenceCustomDays" min="1" max="365" value="14" aria-label="重复周期天数">
                         <span>天重复一次</span>
                     </div>
                     <small class="form-hint">标记完成后，会按周期自动创建下一次任务</small>
@@ -194,12 +260,12 @@
                     <div class="form-section-header">
                         <label class="checkbox-label">
                             <input type="checkbox" id="reminderEnabled">
-                            <span>🔔 启用到期提醒</span>
+                            <span>启用到期提醒</span>
                         </label>
                     </div>
-                    <div class="reminder-settings" id="reminderSettings" style="display: none;">
+                    <div class="reminder-settings" id="reminderSettings" hidden>
                         <div class="form-group">
-                            <label>提醒方式</label>
+                            <span class="form-label">提醒方式</span>
                             <div class="checkbox-group">
                                 <label class="checkbox-label">
                                     <input type="checkbox" id="reminderBrowser" checked>
@@ -213,7 +279,7 @@
                             <small class="form-hint" id="reminderBrowserHint"></small>
                         </div>
                         <div class="form-group">
-                            <label>提醒时间（可多选）</label>
+                            <span class="form-label">提醒时间（可多选）</span>
                             <div class="checkbox-group">
                                 <label class="checkbox-label">
                                     <input type="checkbox" id="remind0" value="0">
@@ -237,8 +303,7 @@
                                     <input type="checkbox" id="remindCustom">
                                     <span>自定义：提前</span>
                                 </label>
-                                <input type="number" id="remindCustomDays" min="1" max="365" value="14"
-                                    style="width: 60px;">
+                                <input type="number" id="remindCustomDays" min="1" max="365" value="14" aria-label="自定义提前天数">
                                 <span>天</span>
                             </div>
                         </div>
@@ -249,19 +314,19 @@
                 <input type="hidden" id="taskColorValue" value="#6366f1">
             </form>
             <div class="modal-footer">
+                <button class="btn-danger btn-footer-start" id="deleteTask" hidden>删除</button>
                 <button class="btn-secondary" id="cancelTask">取消</button>
-                <button class="btn-danger" id="deleteTask" style="display: none;">删除</button>
                 <button class="btn-primary" id="saveTask">保存</button>
             </div>
         </div>
     </div>
 
     <!-- 项目编辑模态框 -->
-    <div class="modal-overlay" id="projectModal">
+    <div class="modal-overlay" id="projectModal" role="dialog" aria-modal="true" aria-labelledby="projectModalTitle">
         <div class="modal modal-small">
             <div class="modal-header">
                 <h3 id="projectModalTitle">新建项目</h3>
-                <button class="btn-close" id="closeProjectModal" aria-label="关闭">&times;</button>
+                <button class="btn-close" id="closeProjectModal" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg></button>
             </div>
             <form class="modal-body" id="projectForm">
                 <div class="form-group">
@@ -271,46 +336,49 @@
                 <input type="hidden" id="projectId">
             </form>
             <div class="modal-footer">
+                <button class="btn-danger btn-footer-start" id="deleteProject" hidden>删除</button>
                 <button class="btn-secondary" id="cancelProject">取消</button>
-                <button class="btn-danger" id="deleteProject" style="display: none;">删除</button>
                 <button class="btn-primary" id="saveProject">保存</button>
             </div>
         </div>
     </div>
 
     <!-- 设置模态框 -->
-    <div class="modal-overlay" id="settingsModal">
+    <div class="modal-overlay" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
         <div class="modal modal-small">
             <div class="modal-header">
-                <h3>云端同步设置</h3>
-                <button class="btn-close" id="closeSettingsModal" aria-label="关闭">&times;</button>
+                <h3 id="settingsModalTitle">云端同步设置</h3>
+                <button class="btn-close" id="closeSettingsModal" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg></button>
             </div>
             <div class="modal-body">
                 <div class="form-group">
                     <label for="jsonbinApiKey">JSONBin.io API Key</label>
-                    <input type="password" id="jsonbinApiKey" placeholder="输入你的 API Key">
+                    <input type="password" id="jsonbinApiKey" placeholder="输入你的 API Key" autocomplete="off">
                     <small class="form-hint">
                         <a href="https://jsonbin.io/" target="_blank" rel="noopener noreferrer">注册 JSONBin.io</a> 获取 API Key；留空保存可关闭同步。密钥保存在此浏览器中，请仅在可信设备上配置。
                     </small>
                 </div>
                 <div class="form-group">
-                    <label for="jsonbinBinId">Bin ID (可选)</label>
-                    <input type="text" id="jsonbinBinId" placeholder="首次使用留空，自动创建">
+                    <label for="jsonbinBinId">Bin ID（可选）</label>
+                    <input type="text" id="jsonbinBinId" placeholder="首次使用留空，自动创建" autocomplete="off">
                     <small class="form-hint">如果已有 Bin ID，填入以同步已有数据</small>
                 </div>
                 <div class="form-section">
-                    <h4 style="margin: 0 0 12px; font-size: 0.95rem; color: var(--text-primary);">📧 邮件通知设置</h4>
+                    <h4 class="form-section-title">
+                        <svg class="icon" aria-hidden="true"><use href="#i-mail"></use></svg>
+                        <span>邮件通知</span>
+                    </h4>
                     <div class="form-group">
                         <label for="notificationEmail">通知邮箱</label>
-                        <input type="email" id="notificationEmail" placeholder="you@example.com">
+                        <input type="email" id="notificationEmail" placeholder="you@example.com" autocomplete="off">
                         <small class="form-hint">用于接收任务到期邮件提醒</small>
                     </div>
                     <div class="form-group">
                         <label for="masterBinId">主控 Bin ID</label>
-                        <input type="text" id="masterBinId" placeholder="粘贴主控 Bin ID">
+                        <input type="text" id="masterBinId" placeholder="粘贴主控 Bin ID" autocomplete="off">
                         <small class="form-hint">
                             用于邮件提醒服务发现用户。
-                            <a href="#" id="createMasterBin" style="color: var(--primary);">首次使用点击创建</a>
+                            <a href="#" id="createMasterBin">首次使用点击创建</a>
                         </small>
                     </div>
                 </div>
@@ -324,36 +392,33 @@
     </div>
 
     <!-- 用户登录模态框 -->
-    <div class="modal-overlay active" id="loginModal">
-        <div class="modal modal-small">
-            <div class="modal-header">
-                <h3>👋 欢迎使用</h3>
-            </div>
+    <div class="modal-overlay modal-overlay-solid" id="loginModal" role="dialog" aria-modal="true" aria-labelledby="loginTitle">
+        <div class="modal modal-small modal-login">
             <div class="modal-body">
                 <div class="login-welcome">
+                    <span class="logo-mark logo-mark-large"><svg class="icon" aria-hidden="true"><use href="#i-logo"></use></svg></span>
+                    <h3 id="loginTitle">欢迎使用</h3>
                     <p>输入本地档案名开始使用，项目数据保存在此浏览器中。档案名用于切换数据，不提供密码保护。</p>
                 </div>
                 <div class="form-group">
                     <label for="loginUsername">本地档案名</label>
-                    <input type="text" id="loginUsername" placeholder="例如：小明" maxlength="20" required>
+                    <input type="text" id="loginUsername" placeholder="例如：小明" maxlength="20" required autocomplete="off">
                 </div>
-            </div>
-            <div class="modal-footer">
-                <button class="btn-primary" id="loginBtn" style="width: 100%;">进入系统</button>
+                <button class="btn-primary btn-block" id="loginBtn">进入系统</button>
             </div>
         </div>
     </div>
 
     <!-- 导出模态框 -->
-    <div class="modal-overlay" id="exportModal">
-        <div class="modal modal-small">
+    <div class="modal-overlay" id="exportModal" role="dialog" aria-modal="true" aria-labelledby="exportModalTitle">
+        <div class="modal modal-export">
             <div class="modal-header">
-                <h3>📤 导出甘特图</h3>
-                <button class="btn-close" id="closeExportModal" aria-label="关闭">&times;</button>
+                <h3 id="exportModalTitle">导出甘特图</h3>
+                <button class="btn-close" id="closeExportModal" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg></button>
             </div>
             <div class="modal-body">
                 <div class="form-group">
-                    <label>页面尺寸</label>
+                    <span class="form-label">页面尺寸</span>
                     <div class="radio-group">
                         <label class="radio-label">
                             <input type="radio" name="exportSize" value="a4-landscape" checked>
@@ -370,14 +435,20 @@
                     </div>
                 </div>
                 <div class="form-group">
-                    <label>内容版本</label>
+                    <span class="form-label">内容版本</span>
                     <div class="radio-group">
-                        <label><input type="radio" name="exportVersion" value="simple" checked> 简洁版</label>
-                        <label><input type="radio" name="exportVersion" value="detailed"> 详细版（含备注）</label>
+                        <label class="radio-label">
+                            <input type="radio" name="exportVersion" value="simple" checked>
+                            <span>简洁版</span>
+                        </label>
+                        <label class="radio-label">
+                            <input type="radio" name="exportVersion" value="detailed">
+                            <span>详细版（含备注）</span>
+                        </label>
                     </div>
                 </div>
                 <div class="form-group">
-                    <label>导出样式</label>
+                    <span class="form-label">导出样式</span>
                     <div class="radio-group">
                         <label class="radio-label">
                             <input type="radio" name="exportStyle" value="dark" checked>
@@ -413,26 +484,20 @@
                 <button class="btn-secondary" id="cancelExport">取消</button>
                 <button class="btn-primary" id="doExport">
                     <span class="export-btn-text">导出 PNG</span>
-                    <span class="export-btn-loading" style="display: none;">导出中...</span>
+                    <span class="export-btn-loading" hidden>导出中...</span>
                 </button>
             </div>
         </div>
     </div>
 
-    <!-- Toast 通知 -->
-    <div class="toast-container" id="toastContainer"></div>
-
-    <!-- 全局 Tooltip -->
-    <div class="gantt-tooltip" id="globalTooltip">
-        <div class="tooltip-time"></div>
-        <div class="tooltip-notes"></div>
-    </div>
-
     <!-- 过期任务处理弹窗 -->
-    <div class="modal-overlay" id="overdueModal">
+    <div class="modal-overlay" id="overdueModal" role="dialog" aria-modal="true" aria-labelledby="overdueModalTitle">
         <div class="modal">
             <div class="modal-header">
-                <h3>⏰ 过期任务处理</h3>
+                <h3 id="overdueModalTitle">
+                    <svg class="icon icon-warning" aria-hidden="true"><use href="#i-clock"></use></svg>
+                    <span>过期任务处理</span>
+                </h3>
             </div>
             <div class="modal-body overdue-modal-body">
                 <p class="overdue-intro">以下任务已过期，请选择处理方式：</p>
@@ -444,6 +509,40 @@
                 <button class="btn-primary" id="confirmOverdue">确认处理</button>
             </div>
         </div>
+    </div>
+
+    <!-- 确认与输入对话框：取代浏览器原生的 confirm / prompt -->
+    <div class="modal-overlay modal-overlay-top" id="dialogModal" role="alertdialog" aria-modal="true" aria-labelledby="dialogTitle" aria-describedby="dialogMessage">
+        <div class="modal modal-dialog">
+            <div class="dialog-body">
+                <div class="dialog-icon" id="dialogIcon"><svg class="icon" aria-hidden="true"><use href="#i-question"></use></svg></div>
+                <div class="dialog-content">
+                    <h3 id="dialogTitle"></h3>
+                    <p id="dialogMessage"></p>
+                    <ul class="dialog-details" id="dialogDetails"></ul>
+                    <div class="dialog-input-row" id="dialogInputRow" hidden>
+                        <input type="number" id="dialogInput" inputmode="numeric" aria-labelledby="dialogTitle">
+                        <span id="dialogInputSuffix"></span>
+                    </div>
+                    <small class="dialog-error" id="dialogError"></small>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn-secondary" id="dialogCancel">取消</button>
+                <button class="btn-primary" id="dialogConfirm">确定</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Toast 通知 -->
+    <div class="toast-container" id="toastContainer" role="status" aria-live="polite"></div>
+
+    <!-- 全局 Tooltip -->
+    <div class="gantt-tooltip" id="globalTooltip" role="tooltip">
+        <div class="tooltip-title"></div>
+        <div class="tooltip-time"></div>
+        <div class="tooltip-project"></div>
+        <div class="tooltip-notes"></div>
     </div>
 
     <script src="api.js"></script>

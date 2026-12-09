@@ -137,19 +137,10 @@ const AppState = {
     profile: null,
     currentProjectId: null,
     viewMode: 'day', // 'day', 'week', 'month'
-    editingTaskId: null,
+    zoomLevel: 1, // 日视图的缩放倍数
 
     // 汇总视图状态
     isSummaryView: false,
-
-    // 拖拽状态
-    isDragging: false,
-    dragType: null, // 'left' or 'right'
-    dragTaskId: null,
-    dragStartX: 0,
-    dragInitialLeft: 0,
-    dragInitialWidth: 0,
-    currentTimeRange: null,
 
     init() {
         this.loadProfile(UserManager.getCurrentUser());
@@ -397,6 +388,11 @@ const UI = {
     // DOM 元素缓存
     elements: {},
 
+    // 时间轴的当前状态：时间范围、单元格宽度、左列宽度和各行的位置缓存
+    timeline: { range: null, cellWidth: 40, infoWidth: 0, rows: [] },
+    timelineContext: null, // 上次渲染的视图（汇总或某个项目）
+    timelineAnchor: null,  // 可见区域左边缘对应的日期
+
     init() {
         this.cacheElements();
         this.bindEvents();
@@ -404,132 +400,173 @@ const UI = {
     },
 
     cacheElements() {
+        const byId = id => document.getElementById(id);
         this.elements = {
             // 项目相关
-            projectList: document.getElementById('projectList'),
-            addProjectBtn: document.getElementById('addProjectBtn'),
-            currentProjectName: document.getElementById('currentProjectName'),
+            projectList: byId('projectList'),
+            addProjectBtn: byId('addProjectBtn'),
+            currentProjectName: byId('currentProjectName'),
 
-            // 任务相关
-            addTaskBtn: document.getElementById('addTaskBtn'),
-            ganttContainer: document.getElementById('ganttContainer'),
-            ganttHeader: document.getElementById('ganttHeader'),
-            ganttBody: document.getElementById('ganttBody'),
-            timelineHeader: document.getElementById('timelineHeader'),
-            ganttTasks: document.getElementById('ganttTasks'),
-            emptyState: document.getElementById('emptyState'),
-            emptyAddProject: document.getElementById('emptyAddProject'),
+            // 侧边栏（移动端为抽屉）
+            sidebar: byId('sidebar'),
+            sidebarToggle: byId('sidebarToggle'),
+            sidebarBackdrop: byId('sidebarBackdrop'),
+
+            // 甘特图
+            addTaskBtn: byId('addTaskBtn'),
+            ganttContainer: byId('ganttContainer'),
+            ganttCard: byId('ganttCard'),
+            ganttViewport: byId('ganttViewport'),
+            ganttCanvas: byId('ganttCanvas'),
+            ganttHeader: byId('ganttHeader'),
+            ganttBody: byId('ganttBody'),
+            timelineHeader: byId('timelineHeader'),
+            ganttTasks: byId('ganttTasks'),
+            emptyState: byId('emptyState'),
+            emptyTitle: byId('emptyTitle'),
+            emptyText: byId('emptyText'),
+            emptyAddProject: byId('emptyAddProject'),
+            tooltip: byId('globalTooltip'),
 
             // 视图控制
             viewControls: document.querySelectorAll('.btn-view'),
-            todayBtn: document.getElementById('todayBtn'),
+            todayBtn: byId('todayBtn'),
+            themeToggle: byId('themeToggle'),
 
             // 任务模态框
-            taskModal: document.getElementById('taskModal'),
-            taskForm: document.getElementById('taskForm'),
-            modalTitle: document.getElementById('modalTitle'),
-            taskName: document.getElementById('taskName'),
-            startDate: document.getElementById('startDate'),
-            endDate: document.getElementById('endDate'),
+            taskModal: byId('taskModal'),
+            taskForm: byId('taskForm'),
+            modalTitle: byId('modalTitle'),
+            taskName: byId('taskName'),
+            startDate: byId('startDate'),
+            endDate: byId('endDate'),
 
-            taskNotes: document.getElementById('taskNotes'),
-            taskId: document.getElementById('taskId'),
-            taskColorValue: document.getElementById('taskColorValue'),
-            colorPicker: document.getElementById('colorPicker'),
-            customColorBtn: document.getElementById('customColorBtn'),
-            customColorPicker: document.getElementById('customColorPicker'),
-            closeModal: document.getElementById('closeModal'),
-            cancelTask: document.getElementById('cancelTask'),
-            saveTask: document.getElementById('saveTask'),
-            deleteTask: document.getElementById('deleteTask'),
+            taskNotes: byId('taskNotes'),
+            taskId: byId('taskId'),
+            taskColorValue: byId('taskColorValue'),
+            colorPicker: byId('colorPicker'),
+            customColorBtn: byId('customColorBtn'),
+            customColorPicker: byId('customColorPicker'),
+            closeModal: byId('closeModal'),
+            cancelTask: byId('cancelTask'),
+            saveTask: byId('saveTask'),
+            deleteTask: byId('deleteTask'),
 
             // 提醒设置
-            reminderEnabled: document.getElementById('reminderEnabled'),
-            reminderSettings: document.getElementById('reminderSettings'),
-            reminderBrowser: document.getElementById('reminderBrowser'),
-            reminderBrowserHint: document.getElementById('reminderBrowserHint'),
-            reminderEmail: document.getElementById('reminderEmail'),
-            remind0: document.getElementById('remind0'),
-            remind1: document.getElementById('remind1'),
-            remind3: document.getElementById('remind3'),
-            remind7: document.getElementById('remind7'),
-            remindCustom: document.getElementById('remindCustom'),
-            remindCustomDays: document.getElementById('remindCustomDays'),
+            reminderEnabled: byId('reminderEnabled'),
+            reminderSettings: byId('reminderSettings'),
+            reminderBrowser: byId('reminderBrowser'),
+            reminderBrowserHint: byId('reminderBrowserHint'),
+            reminderEmail: byId('reminderEmail'),
+            remind0: byId('remind0'),
+            remind1: byId('remind1'),
+            remind3: byId('remind3'),
+            remind7: byId('remind7'),
+            remindCustom: byId('remindCustom'),
+            remindCustomDays: byId('remindCustomDays'),
 
             // 任务重复
-            taskRecurrence: document.getElementById('taskRecurrence'),
-            recurrenceCustomRow: document.getElementById('recurrenceCustomRow'),
-            recurrenceCustomDays: document.getElementById('recurrenceCustomDays'),
+            taskRecurrence: byId('taskRecurrence'),
+            recurrenceCustomRow: byId('recurrenceCustomRow'),
+            recurrenceCustomDays: byId('recurrenceCustomDays'),
 
             // 项目模态框
-            projectModal: document.getElementById('projectModal'),
-            projectForm: document.getElementById('projectForm'),
-            projectModalTitle: document.getElementById('projectModalTitle'),
-            projectName: document.getElementById('projectName'),
-            projectId: document.getElementById('projectId'),
-            closeProjectModal: document.getElementById('closeProjectModal'),
-            cancelProject: document.getElementById('cancelProject'),
-            saveProject: document.getElementById('saveProject'),
-            deleteProject: document.getElementById('deleteProject'),
+            projectModal: byId('projectModal'),
+            projectForm: byId('projectForm'),
+            projectModalTitle: byId('projectModalTitle'),
+            projectName: byId('projectName'),
+            projectId: byId('projectId'),
+            closeProjectModal: byId('closeProjectModal'),
+            cancelProject: byId('cancelProject'),
+            saveProject: byId('saveProject'),
+            deleteProject: byId('deleteProject'),
 
             // 设置模态框
-            settingsModal: document.getElementById('settingsModal'),
-            settingsBtn: document.getElementById('settingsBtn'),
-            jsonbinApiKey: document.getElementById('jsonbinApiKey'),
-            jsonbinBinId: document.getElementById('jsonbinBinId'),
-            closeSettingsModal: document.getElementById('closeSettingsModal'),
-            cancelSettings: document.getElementById('cancelSettings'),
-            saveSettings: document.getElementById('saveSettings'),
-            syncStatus: document.getElementById('syncStatus'),
-            notificationEmail: document.getElementById('notificationEmail'),
+            settingsModal: byId('settingsModal'),
+            settingsBtn: byId('settingsBtn'),
+            jsonbinApiKey: byId('jsonbinApiKey'),
+            jsonbinBinId: byId('jsonbinBinId'),
+            closeSettingsModal: byId('closeSettingsModal'),
+            cancelSettings: byId('cancelSettings'),
+            saveSettings: byId('saveSettings'),
+            syncStatus: byId('syncStatus'),
+            notificationEmail: byId('notificationEmail'),
 
             // 同步按钮
-            uploadBtn: document.getElementById('uploadBtn'),
-            downloadBtn: document.getElementById('downloadBtn'),
+            uploadBtn: byId('uploadBtn'),
+            downloadBtn: byId('downloadBtn'),
 
             // 本地备份
-            exportBackupBtn: document.getElementById('exportBackupBtn'),
-            importBackupBtn: document.getElementById('importBackupBtn'),
-            importBackupFile: document.getElementById('importBackupFile'),
+            exportBackupBtn: byId('exportBackupBtn'),
+            importBackupBtn: byId('importBackupBtn'),
+            importBackupFile: byId('importBackupFile'),
 
             // Toast
-            toastContainer: document.getElementById('toastContainer'),
+            toastContainer: byId('toastContainer'),
 
             // 用户登录
-            loginModal: document.getElementById('loginModal'),
-            loginUsername: document.getElementById('loginUsername'),
-            loginBtn: document.getElementById('loginBtn'),
-            userInfo: document.getElementById('userInfo'),
-            userAvatar: document.getElementById('userAvatar'),
-            userName: document.getElementById('userName'),
-            logoutBtn: document.getElementById('logoutBtn'),
+            loginModal: byId('loginModal'),
+            loginUsername: byId('loginUsername'),
+            loginBtn: byId('loginBtn'),
+            userInfo: byId('userInfo'),
+            userAvatar: byId('userAvatar'),
+            userName: byId('userName'),
+            logoutBtn: byId('logoutBtn'),
 
             // 导出功能
-            exportBtn: document.getElementById('exportBtn'),
-            exportModal: document.getElementById('exportModal'),
-            closeExportModal: document.getElementById('closeExportModal'),
-            cancelExport: document.getElementById('cancelExport'),
-            doExport: document.getElementById('doExport'),
-            exportPreview: document.getElementById('exportPreview'),
+            exportBtn: byId('exportBtn'),
+            exportModal: byId('exportModal'),
+            closeExportModal: byId('closeExportModal'),
+            cancelExport: byId('cancelExport'),
+            doExport: byId('doExport'),
+            exportPreview: byId('exportPreview'),
 
             // 主控 Bin（邮件提醒用户注册）
-            masterBinId: document.getElementById('masterBinId'),
-            createMasterBin: document.getElementById('createMasterBin'),
+            masterBinId: byId('masterBinId'),
+            createMasterBin: byId('createMasterBin'),
 
             // 汇总视图
-            summaryViewEntry: document.getElementById('summaryViewEntry'),
+            summaryViewEntry: byId('summaryViewEntry'),
 
             // 过期任务弹窗
-            overdueModal: document.getElementById('overdueModal'),
-            overdueTaskList: document.getElementById('overdueTaskList'),
-            confirmOverdue: document.getElementById('confirmOverdue')
+            overdueModal: byId('overdueModal'),
+            overdueTaskList: byId('overdueTaskList'),
+            confirmOverdue: byId('confirmOverdue'),
+
+            // 确认与输入对话框
+            dialogModal: byId('dialogModal'),
+            dialogTitle: byId('dialogTitle'),
+            dialogMessage: byId('dialogMessage'),
+            dialogDetails: byId('dialogDetails'),
+            dialogInputRow: byId('dialogInputRow'),
+            dialogInput: byId('dialogInput'),
+            dialogInputSuffix: byId('dialogInputSuffix'),
+            dialogError: byId('dialogError'),
+            dialogCancel: byId('dialogCancel'),
+            dialogConfirm: byId('dialogConfirm')
         };
+    },
+
+    // 引用 index.html 中的图标
+    icon(name, className = '') {
+        return `<svg class="icon${className ? ` ${className}` : ''}" aria-hidden="true"><use href="#i-${name}"></use></svg>`;
     },
 
     bindEvents() {
         // 添加项目
         this.elements.addProjectBtn.addEventListener('click', () => this.openProjectModal());
         this.elements.emptyAddProject.addEventListener('click', () => this.openProjectModal());
+
+        // 项目列表：一个监听器处理选择与编辑
+        this.elements.projectList.addEventListener('click', (e) => {
+            const item = e.target.closest('.project-item');
+            if (!item) return;
+            if (e.target.closest('.project-menu')) {
+                this.openProjectModal(item.dataset.projectId);
+            } else {
+                this.selectProject(item.dataset.projectId);
+            }
+        });
 
         // 项目模态框
         this.elements.closeProjectModal.addEventListener('click', () => this.closeProjectModal());
@@ -564,36 +601,17 @@ const UI = {
             this.saveTask();
         });
 
-
-
         // 颜色选择
         this.elements.colorPicker.addEventListener('click', (e) => {
-            if (e.target.classList.contains('color-option')) {
-                this.elements.colorPicker.querySelectorAll('.color-option').forEach(btn => {
-                    btn.classList.remove('active');
-                });
-                e.target.classList.add('active');
-                this.elements.taskColorValue.value = e.target.dataset.color;
-            }
+            const option = e.target.closest('.color-option');
+            if (option) this.setTaskColor(option.dataset.color);
         });
 
         // 自定义颜色选择器
-        this.elements.customColorBtn?.addEventListener('click', () => {
+        this.elements.customColorBtn.addEventListener('click', () => {
             this.elements.customColorPicker.click();
         });
-
-        this.elements.customColorPicker?.addEventListener('input', (e) => {
-            const customColor = e.target.value;
-            this.elements.taskColorValue.value = customColor;
-
-            // 取消所有预设颜色的激活状态
-            this.elements.colorPicker.querySelectorAll('.color-option').forEach(btn => {
-                btn.classList.remove('active');
-            });
-
-            // 更新自定义按钮的背景色以显示当前选择
-            this.elements.customColorBtn.style.background = `linear-gradient(135deg, ${customColor} 50%, transparent 50%)`;
-        });
+        this.elements.customColorPicker.addEventListener('input', (e) => this.setTaskColor(e.target.value));
 
         // 日期输入框点击任意位置都能唤出选择器
         [this.elements.startDate, this.elements.endDate].forEach(input => {
@@ -645,16 +663,27 @@ const UI = {
             });
         });
 
+        // 回到今天
+        this.elements.todayBtn.addEventListener('click', () => {
+            this.timelineAnchor = null;
+            this.renderMainView();
+        });
+
+        // 深色 / 浅色
+        this.elements.themeToggle.addEventListener('click', () => this.toggleTheme());
+        window.matchMedia?.('(prefers-color-scheme: light)').addEventListener?.('change', (e) => {
+            // 用户没有手动选择过主题时，跟随系统设置
+            if (!this.storedTheme()) this.applyTheme(e.matches ? 'light' : 'dark');
+        });
+
         // 提醒设置开关
         this.elements.reminderEnabled.addEventListener('change', () => {
-            this.elements.reminderSettings.style.display =
-                this.elements.reminderEnabled.checked ? 'block' : 'none';
+            this.elements.reminderSettings.hidden = !this.elements.reminderEnabled.checked;
         });
 
         // 任务重复自定义显示
         this.elements.taskRecurrence.addEventListener('change', () => {
-            this.elements.recurrenceCustomRow.style.display =
-                this.elements.taskRecurrence.value === 'custom' ? 'flex' : 'none';
+            this.elements.recurrenceCustomRow.hidden = this.elements.taskRecurrence.value !== 'custom';
         });
 
         // 设置模态框
@@ -687,6 +716,9 @@ const UI = {
         document.querySelectorAll('input[name="exportSize"], input[name="exportVersion"], input[name="exportStyle"]').forEach(radio => {
             radio.addEventListener('change', () => this.updateExportPreview());
         });
+        this.elements.exportPreview.addEventListener('click', (e) => {
+            if (e.target.closest('canvas')) this.showFullscreenPreview();
+        });
 
         // 创建主控 Bin
         this.elements.createMasterBin.addEventListener('click', async (e) => {
@@ -695,8 +727,8 @@ const UI = {
         });
 
         // 点击模态框外部关闭
-        const dismissibleModals = [this.elements.taskModal, this.elements.projectModal, this.elements.settingsModal, this.elements.exportModal];
-        dismissibleModals.forEach(modal => {
+        this.dismissibleModals = [this.elements.taskModal, this.elements.projectModal, this.elements.settingsModal, this.elements.exportModal];
+        this.dismissibleModals.forEach(modal => {
             modal.addEventListener('click', (e) => {
                 if (e.target === modal) {
                     modal.classList.remove('active');
@@ -704,33 +736,18 @@ const UI = {
             });
         });
 
-        // Esc 先关闭大图预览，再关闭可关闭的弹窗（登录与过期任务弹窗需明确操作）。
-        // 输入法组字时的 Esc 用于取消输入，不关闭弹窗。
-        document.addEventListener('keydown', (e) => {
-            if (e.key !== 'Escape' || e.isComposing) return;
-            const preview = document.querySelector('.preview-fullscreen-overlay');
-            if (preview) {
-                preview.remove();
-                return;
-            }
-            dismissibleModals.forEach(modal => modal.classList.remove('active'));
+        // 确认与输入对话框
+        this.elements.dialogCancel.addEventListener('click', () => this.closeDialog(false));
+        this.elements.dialogConfirm.addEventListener('click', () => this.closeDialog(true));
+        this.elements.dialogModal.addEventListener('click', (e) => {
+            if (e.target === this.elements.dialogModal) this.closeDialog(false);
         });
 
-        // 非按钮的可点击元素（任务勾选框、任务名、项目、汇总入口）支持键盘：Enter 或空格等同点击
-        document.addEventListener('keydown', (e) => {
-            if ((e.key !== 'Enter' && e.key !== ' ') || e.isComposing) return;
-            if (e.target instanceof HTMLElement && e.target.matches('[role="button"][tabindex], [role="checkbox"][tabindex]')) {
-                e.preventDefault();
-                e.target.click();
-            }
-        });
+        document.addEventListener('keydown', (e) => this.handleKeydown(e));
 
-        // 移动端侧边栏切换
-        document.querySelector('.toolbar-left')?.addEventListener('click', (e) => {
-            if (window.innerWidth <= 768) {
-                document.querySelector('.sidebar').classList.toggle('open');
-            }
-        });
+        // 移动端侧边栏抽屉
+        this.elements.sidebarToggle.addEventListener('click', () => this.elements.sidebar.classList.toggle('open'));
+        this.elements.sidebarBackdrop.addEventListener('click', () => this.closeSidebar());
 
         // 用户登录
         this.elements.loginBtn.addEventListener('click', () => this.handleLogin());
@@ -742,154 +759,401 @@ const UI = {
             this.handleLogout();
         });
 
-        // 滚动同步：时间轴头部和任务区域同步滚动
-        this.elements.timelineHeader.addEventListener('scroll', () => {
-            const scrollLeft = this.elements.timelineHeader.scrollLeft;
-            // 用户滚动后记住左边缘对应的日期，之后重新渲染、缩放或切换日/周/月时保持在该日期。
-            // 渲染时由程序设置的位置不记录：内容比窗口窄时位置会被截断，不代表用户想看的日期。
-            if (scrollLeft !== this.positionedScrollLeft && this.timelineRange) {
-                this.timelineAnchor = this.cellsToDate(scrollLeft / this.timelineCellWidth, this.timelineRange);
-            }
-            this.syncScroll(scrollLeft);
-        });
-
-        // 回到今天
-        this.elements.todayBtn.addEventListener('click', () => {
-            this.timelineAnchor = null;
-            this.renderMainView();
-        });
-
-        // 任务条在视野外时的提示：点击后滚动到该任务条。
-        // 在捕获阶段处理，避免同时触发汇总视图中整行的跳转。
-        this.elements.ganttTasks.addEventListener('click', (e) => {
-            const hint = e.target.closest?.('.bar-hint');
-            if (!hint) return;
-            e.stopPropagation();
-            const bar = hint.parentElement.querySelector('.gantt-bar');
-            this.elements.timelineHeader.scrollLeft = Math.max(0, parseFloat(bar.style.left) - this.timelineCellWidth);
-            this.syncScroll(this.elements.timelineHeader.scrollLeft);
-        }, true);
-
-        // 任务行被单独横向滚动（触控板、Shift+滚轮）时，带动表头和其他行保持对齐。
-        // scroll 事件不冒泡，因此在捕获阶段监听。
-        this.elements.ganttTasks.addEventListener('scroll', (e) => {
-            if (e.target.classList?.contains('task-timeline')) {
-                this.elements.timelineHeader.scrollLeft = e.target.scrollLeft;
-            }
-        }, true);
-
-        // 日历栏拖拽滚动
+        // 甘特图：滚动、缩放、拖动、点击与提示都委托在常驻元素上，渲染任务行时不再逐个绑定
+        this.elements.ganttViewport.addEventListener('scroll', () => this.handleTimelineScroll(), { passive: true });
+        this.elements.ganttViewport.addEventListener('wheel', (e) => this.handleZoomWheel(e), { passive: false });
         this.initTimelineDragScroll();
-
-        // 日视图滚轮缩放（表头元素常驻，只需绑定一次）
-        this.bindTimelineZoom();
+        this.elements.ganttTasks.addEventListener('click', (e) => this.handleTaskAreaClick(e));
+        this.elements.ganttTasks.addEventListener('pointerover', (e) => this.handleBarPointerOver(e));
+        this.elements.ganttTasks.addEventListener('pointerout', (e) => this.handleBarPointerOut(e));
+        window.addEventListener('resize', () => {
+            this.measureTimeline();
+            this.updateTimelineChrome();
+        });
 
         // 汇总视图点击
         this.elements.summaryViewEntry.addEventListener('click', () => {
             this.enterSummaryView();
+            this.closeSidebar();
         });
 
-        // 过期任务弹窗确认
+        // 过期任务弹窗
+        this.elements.overdueTaskList.addEventListener('click', (e) => this.handleOverdueAction(e));
         this.elements.confirmOverdue.addEventListener('click', () => {
             this.confirmOverdueActions();
         });
     },
 
-    // 初始化日历栏拖拽滚动
+    // 键盘：Esc 关闭最上层的弹窗；Tab 留在弹窗内；Enter / 空格激活带 role 的非按钮元素
+    handleKeydown(e) {
+        if (e.isComposing) return;
+
+        if (e.key === 'Escape') {
+            if (this.dialog) {
+                this.closeDialog(false);
+            } else if (document.querySelector('.preview-fullscreen-overlay')) {
+                this.closeFullscreenPreview();
+            } else if (this.dismissibleModals.some(modal => modal.classList.contains('active'))) {
+                // 登录与过期任务弹窗需明确操作，不随 Esc 关闭
+                this.dismissibleModals.forEach(modal => modal.classList.remove('active'));
+            } else {
+                this.closeSidebar();
+            }
+            return;
+        }
+
+        if (e.key === 'Tab') {
+            this.trapFocus(e);
+            return;
+        }
+
+        if (e.key === 'Enter' && this.dialog && e.target !== this.elements.dialogCancel) {
+            e.preventDefault();
+            this.closeDialog(true);
+            return;
+        }
+
+        if ((e.key === 'Enter' || e.key === ' ') && e.target instanceof HTMLElement
+            && e.target.matches('[role="button"][tabindex], [role="checkbox"][tabindex]')) {
+            e.preventDefault();
+            e.target.click();
+        }
+    },
+
+    // 弹窗打开时，Tab 只在最上层弹窗内循环
+    trapFocus(e) {
+        const modals = [...document.querySelectorAll('.modal-overlay.active')];
+        const top = modals.includes(this.elements.dialogModal) ? this.elements.dialogModal : modals[modals.length - 1];
+        if (!top) return;
+        const focusable = [...top.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')]
+            .filter(el => !el.disabled && el.type !== 'hidden' && el.getClientRects().length > 0);
+        if (focusable.length === 0) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (!top.contains(document.activeElement)) {
+            e.preventDefault();
+            first.focus();
+        } else if (e.shiftKey && document.activeElement === first) {
+            e.preventDefault();
+            last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+            e.preventDefault();
+            first.focus();
+        }
+    },
+
+    closeSidebar() {
+        this.elements.sidebar.classList.remove('open');
+    },
+
+    // ==========================================
+    // 主题
+    // ==========================================
+
+    storedTheme() {
+        try {
+            const theme = localStorage.getItem('gantt_theme');
+            return theme === 'light' || theme === 'dark' ? theme : null;
+        } catch (error) {
+            return null;
+        }
+    },
+
+    applyTheme(theme) {
+        document.documentElement.dataset.theme = theme === 'light' ? 'light' : 'dark';
+    },
+
+    toggleTheme() {
+        const theme = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+        this.applyTheme(theme);
+        try {
+            localStorage.setItem('gantt_theme', theme);
+        } catch (error) {
+            // 无法保存时仅在本次访问中生效
+        }
+    },
+
+    // ==========================================
+    // 确认与输入对话框
+    // ==========================================
+
+    // 取代 window.confirm：返回 Promise<boolean>
+    confirmDialog({ title, message = '', details = [], confirmText = '确定', cancelText = '取消', danger = false }) {
+        return this.openDialog({ title, message, details, confirmText, cancelText, danger });
+    },
+
+    // 取代 window.prompt：输入 min 到 max 之间的整数，返回 Promise<number | null>
+    promptNumber({ title, message = '', value, min, max, suffix = '', confirmText = '确定' }) {
+        return this.openDialog({ title, message, confirmText, input: { value, min, max, suffix } });
+    },
+
+    openDialog({ title, message = '', details = [], confirmText = '确定', cancelText = '取消', danger = false, input = null }) {
+        // 同一时间只有一个对话框：新的请求取消上一个
+        if (this.dialog) this.closeDialog(false);
+
+        const el = this.elements;
+        el.dialogTitle.textContent = title;
+        el.dialogMessage.textContent = message;
+        el.dialogDetails.replaceChildren(...details.filter(Boolean).map(detail => {
+            const item = document.createElement('li');
+            item.textContent = typeof detail === 'string' ? detail : detail.text;
+            if (detail.warning) item.className = 'dialog-warning';
+            return item;
+        }));
+        el.dialogError.textContent = '';
+        el.dialogConfirm.textContent = confirmText;
+        el.dialogCancel.textContent = cancelText;
+        el.dialogConfirm.className = danger ? 'btn-danger btn-solid' : 'btn-primary';
+        el.dialogModal.querySelector('.modal-dialog').classList.toggle('danger', danger);
+        el.dialogModal.querySelector('.dialog-icon').innerHTML = this.icon(danger ? 'warning' : 'question');
+        el.dialogInputRow.hidden = !input;
+        if (input) {
+            el.dialogInput.value = input.value ?? '';
+            el.dialogInput.min = input.min;
+            el.dialogInput.max = input.max;
+            el.dialogInputSuffix.textContent = input.suffix;
+        }
+
+        return new Promise(resolve => {
+            this.dialog = { resolve, input, restoreFocus: document.activeElement };
+            el.dialogModal.classList.add('active');
+            // 破坏性操作默认聚焦“取消”，避免误按 Enter
+            const target = input ? el.dialogInput : danger ? el.dialogCancel : el.dialogConfirm;
+            target.focus();
+            if (input) el.dialogInput.select();
+        });
+    },
+
+    closeDialog(confirmed) {
+        const dialog = this.dialog;
+        if (!dialog) return;
+
+        let result = confirmed;
+        if (dialog.input) {
+            result = null;
+            if (confirmed) {
+                const { min, max } = dialog.input;
+                const value = Number(this.elements.dialogInput.value.trim());
+                if (!Number.isInteger(value) || value < min || value > max) {
+                    this.elements.dialogError.textContent = `请输入 ${min} 到 ${max} 之间的整数`;
+                    this.elements.dialogInput.focus();
+                    return;
+                }
+                result = value;
+            }
+        }
+
+        this.dialog = null;
+        this.elements.dialogModal.classList.remove('active');
+        if (dialog.restoreFocus instanceof HTMLElement && document.contains(dialog.restoreFocus)) {
+            dialog.restoreFocus.focus();
+        }
+        dialog.resolve(result);
+    },
+
+    // ==========================================
+    // 时间轴：滚动、定位、缩放
+    // ==========================================
+
+    // 拖动表头横向平移
     initTimelineDragScroll() {
         const header = this.elements.timelineHeader;
-        let isDragging = false;
+        const viewport = this.elements.ganttViewport;
+        let dragging = false;
         let startX = 0;
         let scrollStart = 0;
 
-        const startDrag = (e) => {
-            isDragging = true;
-            startX = e.type === 'mousedown' ? e.pageX : e.touches[0].pageX;
-            scrollStart = header.scrollLeft;
-            header.style.cursor = 'grabbing';
-            header.style.userSelect = 'none';
-        };
-
-        const doDrag = (e) => {
-            if (!isDragging) return;
-            e.preventDefault();
-            const currentX = e.type === 'mousemove' ? e.pageX : e.touches[0].pageX;
-            const diff = startX - currentX;
-            header.scrollLeft = scrollStart + diff;
-            this.syncScroll(header.scrollLeft);
-        };
-
-        const endDrag = () => {
-            isDragging = false;
-            header.style.cursor = 'grab';
-            header.style.userSelect = '';
-        };
-
-        // 鼠标事件
-        header.addEventListener('mousedown', startDrag);
-        document.addEventListener('mousemove', doDrag);
-        document.addEventListener('mouseup', endDrag);
-
-        // 触摸事件（移动端）
-        header.addEventListener('touchstart', startDrag, { passive: true });
-        document.addEventListener('touchmove', doDrag, { passive: false });
-        document.addEventListener('touchend', endDrag);
-
-        // 设置初始光标样式
-        header.style.cursor = 'grab';
-    },
-
-    // 同步滚动
-    syncScroll(scrollLeft) {
-        // 同步所有任务行的时间线区域
-        document.querySelectorAll('.task-timeline').forEach(timeline => {
-            timeline.scrollLeft = scrollLeft;
+        header.addEventListener('pointerdown', (e) => {
+            if (e.button !== 0) return;
+            dragging = true;
+            startX = e.clientX;
+            scrollStart = viewport.scrollLeft;
+            header.setPointerCapture(e.pointerId);
+            header.classList.add('dragging');
         });
-        this.updateBarHints(scrollLeft);
+        header.addEventListener('pointermove', (e) => {
+            if (dragging) viewport.scrollLeft = scrollStart + startX - e.clientX;
+        });
+        const stop = () => {
+            dragging = false;
+            header.classList.remove('dragging');
+        };
+        header.addEventListener('pointerup', stop);
+        header.addEventListener('pointercancel', stop);
     },
 
-    // 任务条完全在可见范围之外时，在该行左侧或右侧显示带日期的提示，否则这一行看起来是空的
-    updateBarHints(scrollLeft) {
-        const viewWidth = this.elements.timelineHeader.clientWidth;
-        this.elements.ganttTasks.querySelectorAll('.task-timeline-wrap').forEach(wrap => {
-            const bar = wrap.querySelector('.gantt-bar');
-            const left = parseFloat(bar.style.left);
-            const right = left + parseFloat(bar.style.width);
-            wrap.querySelector('.bar-hint-left').classList.toggle('visible', right <= scrollLeft);
-            wrap.querySelector('.bar-hint-right').classList.toggle('visible', left >= scrollLeft + viewWidth);
+    // 滚动事件合并到每帧处理一次
+    handleTimelineScroll() {
+        if (this.scrollFrame) return;
+        this.scrollFrame = requestAnimationFrame(() => {
+            this.scrollFrame = null;
+            const scrollLeft = this.elements.ganttViewport.scrollLeft;
+            // 用户滚动后记住左边缘对应的日期，之后重新渲染或切换日/周/月时保持在该日期。
+            // 渲染时由程序设置的位置不记录：内容比窗口窄时位置会被截断，不代表用户想看的日期。
+            if (scrollLeft !== this.positionedScrollLeft && this.timeline.range) {
+                this.timelineAnchor = this.cellsToDate(scrollLeft / this.timeline.cellWidth, this.timeline.range);
+            }
+            this.hideTooltip();
+            this.updateTimelineChrome();
         });
     },
 
-    renderBarHints(task) {
-        const label = value => {
-            const date = DateUtils.parse(value);
-            return `${date.getMonth() + 1}/${date.getDate()}`;
-        };
-        const name = this.escapeHtml(`滚动到任务：${task.name}`);
-        return `<button type="button" class="bar-hint bar-hint-left" aria-label="${name}">◀ ${label(task.endDate)}</button>
-                        <button type="button" class="bar-hint bar-hint-right" aria-label="${name}">${label(task.startDate)} ▶</button>`;
+    // 左侧任务列的宽度随屏幕宽度变化（见样式表中的 --info-w）
+    measureTimeline() {
+        const corner = this.elements.ganttHeader.firstElementChild;
+        this.timeline.infoWidth = corner ? corner.offsetWidth : 0;
+    },
+
+    // 滚动或缩放后更新随位置变化的部分：视野外提示、条内标签、左列阴影。
+    // 只比较渲染时缓存的数值，状态变化时才写入 DOM。
+    updateTimelineChrome() {
+        const viewport = this.elements.ganttViewport;
+        const { cellWidth, infoWidth, rows } = this.timeline;
+        const scrollLeft = viewport.scrollLeft;
+        const viewStart = scrollLeft / cellWidth;
+        const viewEnd = (scrollLeft + viewport.clientWidth - infoWidth) / cellWidth;
+
+        viewport.classList.toggle('scrolled-x', scrollLeft > 0);
+        for (const row of rows) {
+            const leftVisible = row.end <= viewStart;
+            const rightVisible = row.start >= viewEnd;
+            // 任务条的起点在视野左侧之外时，标签移到可见部分的开头
+            const shift = Math.round(Math.max(0, Math.min(viewStart, row.end) - row.start) * cellWidth);
+            const labeled = row.span * cellWidth - shift >= 68;
+            if (shift !== row.shift) {
+                row.shift = shift;
+                row.bar.style.setProperty('--label-shift', `${shift}px`);
+            }
+            if (leftVisible !== row.leftVisible) {
+                row.leftVisible = leftVisible;
+                row.hintLeft.classList.toggle('visible', leftVisible);
+            }
+            if (rightVisible !== row.rightVisible) {
+                row.rightVisible = rightVisible;
+                row.hintRight.classList.toggle('visible', rightVisible);
+            }
+            if (labeled !== row.labeled) {
+                row.labeled = labeled;
+                row.bar.classList.toggle('has-label', labeled);
+            }
+        }
+    },
+
+    // 把时间范围写入画布的 CSS 变量；表头、网格、今日线和任务条的尺寸都由它们决定
+    applyTimelineMetrics(timeRange) {
+        const canvas = this.elements.ganttCanvas;
+        const cellWidth = this.getCellWidth(timeRange.viewMode);
+        const first = timeRange.dates[0]?.date;
+        // 日视图的今日线按当前时刻落在当天之内；周、月视图按日期
+        const now = timeRange.viewMode === 'day' ? new Date() : timeRange.today;
+
+        canvas.dataset.scale = timeRange.viewMode;
+        canvas.classList.toggle('compact', cellWidth < 30);
+        canvas.style.setProperty('--cell-w', `${cellWidth}px`);
+        canvas.style.setProperty('--cells', String(timeRange.dates.length));
+        canvas.style.setProperty('--today-pos', String(this.dateToCells(now, timeRange)));
+        // 周末底纹每 7 格重复一次，从第一个周六开始
+        canvas.style.setProperty('--weekend-offset', String(first ? (6 - first.getDay() + 7) % 7 : 0));
+
+        this.timeline.range = timeRange;
+        this.timeline.cellWidth = cellWidth;
+        this.measureTimeline();
     },
 
     // 渲染后设置时间轴的水平位置。首次显示或切换到另一个项目/汇总视图时定位到今天
     // （时间轴从最早的任务开始，可能早于今天数月）；其余情况保持用户正在查看的日期。
-    positionTimeline(timeRange, cellWidth) {
-        const header = this.elements.timelineHeader;
+    positionTimeline(timeRange) {
+        const viewport = this.elements.ganttViewport;
+        const cellWidth = this.timeline.cellWidth;
         const context = AppState.isSummaryView ? 'summary' : `project:${AppState.currentProjectId}`;
         let cells;
         if (this.timelineContext !== context || !this.timelineAnchor) {
             // 今天之前留出少量空间：日视图 3 天，周、月视图 1 格
             const lead = timeRange.viewMode === 'day' ? 3 : 1;
-            cells = Math.max(0, this.dateToCells(timeRange.today, timeRange) - lead);
+            cells = Math.max(0, Math.floor(this.dateToCells(timeRange.today, timeRange)) - lead);
             this.timelineAnchor = this.cellsToDate(cells, timeRange);
+            if (this.timelineContext !== context) viewport.scrollTop = 0;
             this.timelineContext = context;
         } else {
             cells = this.dateToCells(this.timelineAnchor, timeRange);
         }
-        this.timelineRange = timeRange;
-        this.timelineCellWidth = cellWidth;
-        header.scrollLeft = Math.max(0, Math.round(cells * cellWidth));
-        this.positionedScrollLeft = header.scrollLeft;
-        this.syncScroll(header.scrollLeft);
+        this.cancelScrollAnimation();
+        viewport.scrollLeft = Math.max(0, Math.round(cells * cellWidth));
+        this.positionedScrollLeft = viewport.scrollLeft;
+        this.updateTimelineChrome();
+    },
+
+    // 把某一行的任务条滚动到可见区域内（起点前留一格）
+    scrollToBar(row, smooth = true) {
+        const metrics = this.timeline.rows.find(item => item.element === row);
+        if (!metrics) return;
+        const viewport = this.elements.ganttViewport;
+        const target = Math.max(0, Math.round((metrics.start - 1) * this.timeline.cellWidth));
+        const from = viewport.scrollLeft;
+        this.cancelScrollAnimation();
+        if (!smooth || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+            viewport.scrollLeft = target;
+            return;
+        }
+        // 自行控制动画而不用浏览器的平滑滚动：之后的定位（如点击“今天”）可以立即取消它
+        const duration = 260;
+        const startedAt = performance.now();
+        const step = (now) => {
+            const progress = Math.min(1, (now - startedAt) / duration);
+            viewport.scrollLeft = from + (target - from) * (1 - (1 - progress) ** 3);
+            this.scrollAnimation = progress < 1 ? requestAnimationFrame(step) : null;
+        };
+        this.scrollAnimation = requestAnimationFrame(step);
+    },
+
+    cancelScrollAnimation() {
+        if (this.scrollAnimation) cancelAnimationFrame(this.scrollAnimation);
+        this.scrollAnimation = null;
+    },
+
+    // 缩放（仅日视图）：在表头上滚动滚轮，或在图上按住 Ctrl / ⌘ 滚动（触控板双指捏合）
+    handleZoomWheel(e) {
+        if (AppState.viewMode !== 'day') return;
+        const pinch = e.ctrlKey || e.metaKey;
+        const overHeader = Boolean(e.target.closest?.('.gantt-header'));
+        // 表头上以横向为主的滚动（触控板左右滑动）交给浏览器正常滚动
+        if (!pinch && !(overHeader && Math.abs(e.deltaY) > Math.abs(e.deltaX))) return;
+
+        e.preventDefault();
+        this.pendingZoomSteps = (this.pendingZoomSteps || 0) + (e.deltaY > 0 ? -1 : 1);
+        this.zoomPointerX = e.clientX;
+        // 同一帧内的多次滚轮事件合并为一次缩放
+        if (!this.zoomFrame) this.zoomFrame = requestAnimationFrame(() => this.applyZoom());
+    },
+
+    // 缩放只修改 --cell-w：所有元素的尺寸由 CSS 计算，不重建任何节点。
+    // 以鼠标所在的日期为中心，缩放后该日期仍在鼠标下方。
+    applyZoom() {
+        this.zoomFrame = null;
+        const steps = Math.max(-3, Math.min(3, this.pendingZoomSteps || 0));
+        this.pendingZoomSteps = 0;
+        const zoom = AppState.zoomLevel || 1;
+        const next = Math.max(0.5, Math.min(3, Math.round((zoom + steps * 0.1) * 10) / 10));
+        if (next === zoom || !this.timeline.range || AppState.viewMode !== 'day') return;
+
+        const viewport = this.elements.ganttViewport;
+        const canvas = this.elements.ganttCanvas;
+        const oldWidth = this.timeline.cellWidth;
+        const pointerOffset = Math.max(0, this.zoomPointerX - viewport.getBoundingClientRect().left - this.timeline.infoWidth);
+        const cellsAtPointer = (viewport.scrollLeft + pointerOffset) / oldWidth;
+
+        AppState.zoomLevel = next;
+        const cellWidth = this.getCellWidth('day');
+        this.timeline.cellWidth = cellWidth;
+        canvas.style.setProperty('--cell-w', `${cellWidth}px`);
+        canvas.classList.toggle('compact', cellWidth < 30);
+
+        this.cancelScrollAnimation();
+        viewport.scrollLeft = Math.max(0, Math.round(cellsAtPointer * cellWidth - pointerOffset));
+        this.positionedScrollLeft = viewport.scrollLeft;
+        this.timelineAnchor = this.cellsToDate(viewport.scrollLeft / cellWidth, this.timeline.range);
+        this.hideTooltip();
+        this.updateTimelineChrome();
     },
 
     // ==========================================
@@ -904,6 +1168,7 @@ const UI = {
 
     // 根据是否为汇总视图渲染主区域
     renderMainView() {
+        this.hideTooltip();
         if (AppState.isSummaryView) {
             this.renderSummaryView();
         } else {
@@ -915,62 +1180,97 @@ const UI = {
         const { projects } = AppState.data;
 
         if (projects.length === 0) {
-            this.elements.projectList.innerHTML = `
-                <li class="no-projects">暂无项目</li>
-            `;
+            this.elements.projectList.innerHTML = '<li class="no-projects">暂无项目</li>';
             return;
         }
 
-        this.elements.projectList.innerHTML = projects.map(project => `
+        this.elements.projectList.innerHTML = projects.map(project => {
+            const tasks = project.tasks || [];
+            const open = tasks.filter(task => !this.isTaskCompleted(task)).length;
+            return `
             <li class="project-item ${project.id === AppState.currentProjectId ? 'active' : ''}"
                 role="button" tabindex="0"
                 data-project-id="${this.escapeHtml(project.id)}">
-                <span class="project-icon">📋</span>
+                ${this.icon('project', 'project-icon')}
                 <span class="project-name">${this.escapeHtml(project.name)}</span>
-                <span class="project-count">${project.tasks?.length || 0}</span>
-                <button class="btn-icon project-menu" title="编辑项目">✏️</button>
-            </li>
-        `).join('');
+                <span class="project-count" title="未完成 ${open} 个，共 ${tasks.length} 个任务">${open}</span>
+                <button class="btn-icon project-menu" title="编辑项目" aria-label="${this.escapeHtml(`编辑项目：${project.name}`)}">${this.icon('edit')}</button>
+            </li>`;
+        }).join('');
+    },
 
-        // 绑定项目点击事件
-        this.elements.projectList.querySelectorAll('.project-item').forEach(item => {
-            item.addEventListener('click', (e) => {
-                if (e.target.classList.contains('project-menu')) {
-                    e.stopPropagation();
-                    this.openProjectModal(item.dataset.projectId);
-                } else {
-                    this.selectProject(item.dataset.projectId);
-                }
-            });
-        });
+    // 显示甘特图或空状态
+    showEmptyState(title, text, canCreateProject) {
+        this.elements.emptyTitle.textContent = title;
+        this.elements.emptyText.textContent = text;
+        this.elements.emptyAddProject.hidden = !canCreateProject;
+        this.elements.emptyState.hidden = false;
+        this.elements.ganttCard.hidden = true;
+        this.timeline.rows = [];
+    },
+
+    showChart() {
+        this.elements.emptyState.hidden = true;
+        this.elements.ganttCard.hidden = false;
     },
 
     renderGantt() {
         const project = AppState.getCurrentProject();
 
         if (!project) {
-            this.elements.emptyState.style.display = 'block';
-            this.elements.ganttHeader.style.display = 'none';
-            this.elements.ganttBody.style.display = 'none';
+            this.showEmptyState('开始管理你的项目', '创建一个新项目或选择现有项目来查看甘特图', true);
             this.elements.addTaskBtn.disabled = true;
             this.elements.currentProjectName.textContent = '选择一个项目';
             return;
         }
 
-        this.elements.emptyState.style.display = 'none';
-        this.elements.ganttHeader.style.display = 'flex';
-        this.elements.ganttBody.style.display = 'block';
+        this.showChart();
         this.elements.addTaskBtn.disabled = false;
         this.elements.currentProjectName.textContent = project.name;
 
-        // 计算时间范围
-        const timeRange = this.calculateTimeRange(project.tasks);
+        // 排序任务：未完成任务按截止时间排序在前，已完成任务在后
+        const sortedTasks = [...(project.tasks || [])].sort((a, b) => {
+            const aCompleted = this.isTaskCompleted(a);
+            const bCompleted = this.isTaskCompleted(b);
 
-        // 渲染时间轴头部
+            // 已完成的排在后面
+            if (aCompleted !== bCompleted) {
+                return aCompleted ? 1 : -1;
+            }
+
+            // 同类任务按截止时间排序（早的在前）
+            return DateUtils.parse(a.endDate) - DateUtils.parse(b.endDate);
+        });
+
+        this.renderChart(sortedTasks, { summary: false });
+    },
+
+    // 表头与任务行。项目视图和汇总视图共用，区别只在每行左侧显示的内容和点击后的行为。
+    renderChart(tasks, { summary }) {
+        const timeRange = this.calculateTimeRange(tasks);
+        this.applyTimelineMetrics(timeRange);
         this.renderTimelineHeader(timeRange);
 
-        // 渲染任务列表
-        this.renderTasks(project.tasks, timeRange);
+        if (tasks.length === 0) {
+            this.elements.ganttTasks.innerHTML = '<div class="gantt-empty-tasks">暂无任务，点击“添加任务”开始</div>';
+            this.timeline.rows = [];
+        } else {
+            this.elements.ganttTasks.innerHTML = tasks.map(task => this.renderTaskRow(task, timeRange, summary)).join('');
+            // 缓存每行任务条的位置（以单元格为单位），滚动和缩放时不再读取 DOM
+            this.timeline.rows = [...this.elements.ganttTasks.children].map(element => {
+                const bar = element.querySelector('.gantt-bar');
+                const start = Number(bar.dataset.start);
+                const span = Number(bar.dataset.span);
+                return {
+                    element, bar, start, span, end: start + span,
+                    hintLeft: element.querySelector('.bar-hint-left'),
+                    hintRight: element.querySelector('.bar-hint-right'),
+                    leftVisible: false, rightVisible: false, labeled: false, shift: 0
+                };
+            });
+        }
+
+        this.positionTimeline(timeRange);
     },
 
     calculateTimeRange(tasks) {
@@ -1071,40 +1371,49 @@ const UI = {
 
     renderTimelineHeader(timeRange) {
         const dayNames = ['日', '一', '二', '三', '四', '五', '六'];
-        const monthNames = ['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月'];
-        const cellWidth = this.getCellWidth(timeRange.viewMode);
+        const { viewMode, dates } = timeRange;
 
-        // 更新 CSS 变量以便任务条计算使用
-        document.documentElement.style.setProperty('--gantt-cell-width', `${cellWidth}px`);
+        // 上层分组：日、周视图按年月，月视图按年
+        const groups = [];
+        for (const { date } of dates) {
+            const label = viewMode === 'month' ? `${date.getFullYear()}年` : `${date.getFullYear()}年${date.getMonth() + 1}月`;
+            const last = groups[groups.length - 1];
+            if (last && last.label === label) last.span++;
+            else groups.push({ label, span: 1 });
+        }
+        const groupsHtml = groups.map(group =>
+            `<div class="timeline-group" style="--span: ${group.span};"><span>${group.label}</span></div>`
+        ).join('');
 
-        this.elements.timelineHeader.innerHTML = timeRange.dates.map(item => {
+        const cellsHtml = dates.map(item => {
             const date = item.date;
-            let label1 = '';
-            let label2 = '';
-
+            let name = '';
+            let label;
             if (item.type === 'day') {
-                label1 = dayNames[date.getDay()];
-                label2 = `${date.getMonth() + 1}/${date.getDate()}`;
+                name = dayNames[date.getDay()];
+                label = `${date.getDate()}`;
             } else if (item.type === 'week') {
-                label1 = `第${this.getWeekNumber(date)}周`;
-                label2 = `${date.getMonth() + 1}/${date.getDate()}`;
-            } else if (item.type === 'month') {
-                label1 = `${date.getFullYear()}`;
-                label2 = monthNames[date.getMonth()];
+                name = `第${this.getWeekNumber(date)}周`;
+                label = `${date.getMonth() + 1}/${date.getDate()}`;
+            } else {
+                label = `${date.getMonth() + 1}月`;
             }
-
-            return `
-                <div class="timeline-cell ${this.isTodayCell(item, timeRange.today) ? 'today' : ''}" style="min-width: ${cellWidth}px;">
-                    <span class="day-name">${label1}</span>
-                    <span class="day-num">${label2}</span>
-                </div>
-            `;
+            const classes = ['timeline-cell'];
+            if (this.isTodayCell(item, timeRange.today)) classes.push('today');
+            if (item.type === 'day' && (date.getDay() === 0 || date.getDay() === 6)) classes.push('weekend');
+            return `<div class="${classes.join(' ')}">${name ? `<span class="day-name">${name}</span>` : ''}<span class="day-num">${label}</span></div>`;
         }).join('');
+
+        this.elements.timelineHeader.innerHTML = `
+            <div class="timeline-groups">${groupsHtml}</div>
+            <div class="timeline-cells">${cellsHtml}</div>
+            <div class="timeline-today-marker"></div>
+        `;
     },
 
-    // 单元格宽度；缩放仅作用于日视图。表头、网格线和任务条必须使用同一宽度
+    // 单元格宽度；缩放仅作用于日视图
     getCellWidth(viewMode) {
-        const baseCellWidth = { day: 40, week: 60, month: 80 }[viewMode] || 40;
+        const baseCellWidth = { day: 40, week: 72, month: 96 }[viewMode] || 40;
         return viewMode === 'day' ? baseCellWidth * (AppState.zoomLevel || 1) : baseCellWidth;
     },
 
@@ -1122,25 +1431,18 @@ const UI = {
         return date.getTime() === today.getTime();
     },
 
-    // 任务条位置以第一个表头单元格为原点、按日历日计算，保证与表头对齐：
-    // 周视图的第一格是周一，月视图的第一格是月初，二者都可能早于时间范围的起点。
-    calculateBarPosition(task, timeRange, cellWidth) {
-        if (!timeRange.dates[0]) return { left: 0, width: 20 };
+    // 任务条的位置和长度，以单元格为单位：从开始日期的左边缘到结束日期的右边缘。
+    // 以第一个表头单元格为原点（周视图的第一格是周一，月视图的第一格是月初）。
+    barCells(task, timeRange) {
+        if (!timeRange.dates[0]) return { start: 0, span: 0 };
         const startDay = DateUtils.startOfDay(task.startDate);
         const endDay = DateUtils.startOfDay(task.endDate);
-
-        // 任务条从开始日期的左边缘画到结束日期的右边缘
-        const offset = this.dateToCells(startDay, timeRange);
         const endDayCells = timeRange.viewMode === 'month' ? 1 / DateUtils.daysInMonth(endDay)
             : timeRange.viewMode === 'week' ? 1 / 7 : 1;
-        const span = this.dateToCells(endDay, timeRange) + endDayCells - offset;
-
-        // 日视图任务条比所占单元格略短，使相邻日期的任务条之间留有间隙
-        const inset = timeRange.viewMode === 'day' ? 4 : 0;
-        return {
-            left: Math.max(0, offset) * cellWidth,
-            width: Math.max(span * cellWidth - inset, 20)
-        };
+        const start = this.dateToCells(startDay, timeRange);
+        const span = this.dateToCells(endDay, timeRange) + endDayCells - start;
+        if (!Number.isFinite(start) || !Number.isFinite(span)) return { start: 0, span: 0 };
+        return { start: Math.max(0, start), span: Math.max(0, span) };
     },
 
     // 日期在时间轴上的位置：距第一个表头单元格左边缘多少个单元格（可为小数）
@@ -1176,22 +1478,54 @@ const UI = {
         return date;
     },
 
-    renderGridHtml(timeRange, cellWidth) {
-        return timeRange.dates.map(item =>
-            `<div class="grid-line ${this.isTodayCell(item, timeRange.today) ? 'today' : ''}" style="min-width: ${cellWidth}px;"></div>`
-        ).join('');
+    // M/D；不在今年时带上年份
+    formatDay(date, today = new Date()) {
+        const day = `${date.getMonth() + 1}/${date.getDate()}`;
+        return date.getFullYear() === today.getFullYear() ? day : `${date.getFullYear()}/${day}`;
     },
 
-    // 提示框中的时间：同一天只显示时刻，跨天显示日期和时刻
+    // 左侧列表中的日期范围
+    formatDateRange(task) {
+        const start = DateUtils.parse(task.startDate);
+        const end = DateUtils.parse(task.endDate);
+        if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime())) return '';
+        return start.toDateString() === end.toDateString()
+            ? this.formatDay(start)
+            : `${this.formatDay(start)} – ${this.formatDay(end)}`;
+    },
+
+    // 提示框中的时间：同一天只显示一次日期，并注明跨越的天数
     formatTaskTime(task) {
         const start = DateUtils.parse(task.startDate);
         const end = DateUtils.parse(task.endDate);
         const pad = n => String(n).padStart(2, '0');
         const time = d => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-        const dateTime = d => `${d.getMonth() + 1}/${d.getDate()} ${time(d)}`;
-        return start.toDateString() === end.toDateString()
-            ? `${time(start)} ~ ${time(end)}`
-            : `${dateTime(start)} ~ ${dateTime(end)}`;
+        if (start.toDateString() === end.toDateString()) {
+            return `${this.formatDay(start)} ${time(start)} – ${time(end)}`;
+        }
+        const days = DateUtils.daysBetween(start, end) + 1;
+        return `${this.formatDay(start)} ${time(start)} – ${this.formatDay(end)} ${time(end)} · 共 ${days} 天`;
+    },
+
+    // 未完成任务距截止日期的状态：已过期、今天到期、一周内到期；其余不显示
+    dueStatus(task, today) {
+        if (this.isTaskCompleted(task)) return null;
+        const end = DateUtils.parse(task.endDate);
+        if (!Number.isFinite(end.getTime())) return null;
+        const days = DateUtils.daysBetween(today, end);
+        if (days < 0) return { className: 'due-overdue', text: `已过期 ${-days} 天` };
+        if (days === 0) return { className: 'due-today', text: '今天到期' };
+        if (days <= 7) return { className: 'due-soon', text: `剩 ${days} 天` };
+        return null;
+    },
+
+    // 任务条颜色较浅时，条内文字改用深色
+    isLightColor(hex) {
+        const channel = offset => {
+            const value = parseInt(hex.slice(offset, offset + 2), 16) / 255;
+            return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+        };
+        return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5) > 0.5;
     },
 
     isTaskCompleted(task) {
@@ -1199,179 +1533,115 @@ const UI = {
         return task.completed === true || task.progress === 100;
     },
 
+    // ISO 8601 周数：每周从周一开始，包含当年第一个周四的那一周为第 1 周
     getWeekNumber(date) {
-        const firstDayOfYear = new Date(date.getFullYear(), 0, 1);
-        const pastDaysOfYear = (date - firstDayOfYear) / 86400000;
-        return Math.ceil((pastDaysOfYear + firstDayOfYear.getDay() + 1) / 7);
+        const day = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+        day.setUTCDate(day.getUTCDate() + 4 - (day.getUTCDay() || 7));
+        const yearStart = Date.UTC(day.getUTCFullYear(), 0, 1);
+        return Math.ceil(((day - yearStart) / 86400000 + 1) / 7);
     },
 
-    renderTasks(tasks, timeRange) {
-        if (!tasks || tasks.length === 0) {
-            this.elements.ganttTasks.innerHTML = `
-                <div class="gantt-empty-tasks">
-                    <p style="padding: 40px; text-align: center; color: var(--text-muted);">
-                        暂无任务，点击"添加任务"开始
-                    </p>
+    renderTaskRow(task, timeRange, summary) {
+        const { start, span } = this.barCells(task, timeRange);
+        const isCompleted = this.isTaskCompleted(task);
+        const color = this.safeColor(task.color);
+        const name = this.escapeHtml(task.name);
+        const taskId = this.escapeHtml(task.id);
+        const due = this.dueStatus(task, timeRange.today);
+        const recurrence = Number(task.recurrence) > 0 ? Number(task.recurrence) : 0;
+        const startDate = DateUtils.parse(task.startDate);
+        const endDate = DateUtils.parse(task.endDate);
+        const hintLabel = date => Number.isFinite(date.getTime()) ? this.formatDay(date, timeRange.today) : '';
+
+        const checkbox = summary ? '' : `
+                    <div class="task-checkbox ${isCompleted ? 'checked' : ''}"
+                         role="checkbox" aria-checked="${isCompleted}" tabindex="0"
+                         aria-label="${this.escapeHtml(`完成任务：${task.name}`)}"
+                         data-task-id="${taskId}">${this.icon('check')}</div>`;
+        const meta = [
+            summary ? `<span class="task-project" title="所属项目">${this.escapeHtml(task.projectName)}</span>` : '',
+            `<span class="task-dates">${this.formatDateRange(task)}</span>`,
+            recurrence ? `<span title="每 ${recurrence} 天重复">${this.icon('repeat')}</span>` : '',
+            task.reminder?.enabled ? `<span title="已开启到期提醒">${this.icon('bell')}</span>` : ''
+        ].join('');
+
+        return `
+            <div class="gantt-task-row" data-task-id="${taskId}"${summary ? ` data-project-id="${this.escapeHtml(task.projectId)}"` : ''}>
+                <div class="task-info">${checkbox}
+                    <div class="task-text">
+                        <span class="task-name ${isCompleted ? 'completed' : ''}" role="button" tabindex="0">${name}</span>
+                        <span class="task-meta">${meta}</span>
+                    </div>
+                    ${due ? `<span class="task-due ${due.className}">${due.text}</span>` : ''}
                 </div>
-            `;
-            this.positionTimeline(timeRange, this.getCellWidth(timeRange.viewMode));
-            return;
+                <div class="task-track">
+                    <button type="button" class="bar-hint bar-hint-left" aria-label="${this.escapeHtml(`滚动到任务：${task.name}`)}">${this.icon('chevron-left')}<span>${hintLabel(endDate)}</span></button>
+                    <div class="gantt-bar ${isCompleted ? 'completed' : ''} ${this.isLightColor(color) ? 'on-light' : ''}"
+                         style="--start: ${start}; --span: ${span}; --bar-color: ${color};"
+                         data-task-id="${taskId}" data-start="${start}" data-span="${span}"
+                         data-tooltip-title="${name}"
+                         data-tooltip-time="${this.escapeHtml(this.formatTaskTime(task))}"
+                         data-tooltip-project="${summary ? this.escapeHtml(task.projectName) : ''}"
+                         data-tooltip-notes="${this.escapeHtml(task.notes?.trim() || '')}"><span class="gantt-bar-label">${name}</span></div>
+                    <button type="button" class="bar-hint bar-hint-right" aria-label="${this.escapeHtml(`滚动到任务：${task.name}`)}"><span>${hintLabel(startDate)}</span>${this.icon('chevron-right')}</button>
+                </div>
+            </div>
+        `;
+    },
+
+    // 任务区的点击：勾选、视野外提示、汇总视图跳转、打开编辑
+    handleTaskAreaClick(e) {
+        const row = e.target.closest('.gantt-task-row');
+        if (!row) return;
+        this.hideTooltip();
+
+        if (e.target.closest('.bar-hint')) {
+            this.scrollToBar(row);
+        } else if (e.target.closest('.task-checkbox')) {
+            this.toggleTaskComplete(row.dataset.taskId);
+        } else if (row.dataset.projectId) {
+            // 汇总视图：点击整行跳转到任务所属的项目
+            this.navigateToTask(row.dataset.projectId, row.dataset.taskId);
+        } else if (e.target.closest('.task-name, .gantt-bar')) {
+            this.openTaskModal(row.dataset.taskId);
         }
-
-        // 排序任务：未完成任务按截止时间排序在前，已完成任务在后
-        const sortedTasks = [...tasks].sort((a, b) => {
-            const aCompleted = this.isTaskCompleted(a);
-            const bCompleted = this.isTaskCompleted(b);
-
-            // 已完成的排在后面
-            if (aCompleted !== bCompleted) {
-                return aCompleted ? 1 : -1;
-            }
-
-            // 同类任务按截止时间排序（早的在前）
-            return DateUtils.parse(a.endDate) - DateUtils.parse(b.endDate);
-        });
-
-        const cellWidth = this.getCellWidth(timeRange.viewMode);
-        const gridHtml = this.renderGridHtml(timeRange, cellWidth);
-
-        this.elements.ganttTasks.innerHTML = sortedTasks.map(task => {
-            const { left, width } = this.calculateBarPosition(task, timeRange, cellWidth);
-            const isCompleted = this.isTaskCompleted(task);
-            const tooltipTime = this.formatTaskTime(task);
-            const tooltipNotes = task.notes?.trim() || '';
-
-            return `
-                <div class="gantt-task-row" data-task-id="${this.escapeHtml(task.id)}">
-                    <div class="task-info">
-                        <div class="task-checkbox ${isCompleted ? 'checked' : ''}"
-                             role="checkbox" aria-checked="${isCompleted}" tabindex="0"
-                             aria-label="${this.escapeHtml(`完成任务：${task.name}`)}"
-                             data-task-id="${this.escapeHtml(task.id)}"></div>
-                        <span class="task-name ${isCompleted ? 'completed' : ''}" role="button" tabindex="0">${this.escapeHtml(task.name)}</span>
-                    </div>
-                    <div class="task-timeline-wrap">
-                        <div class="task-timeline">
-                            <div class="timeline-grid">
-                                ${gridHtml}
-                            </div>
-                            <div class="gantt-bar ${isCompleted ? 'completed' : ''}"
-                                 style="left: ${left}px; width: ${width}px; background: ${this.safeColor(task.color)};"
-                                 data-task-id="${this.escapeHtml(task.id)}"
-                                 data-start-date="${this.escapeHtml(task.startDate)}"
-                                 data-end-date="${this.escapeHtml(task.endDate)}"
-                                 data-tooltip-time="${this.escapeHtml(tooltipTime)}"
-                                 data-tooltip-notes="${this.escapeHtml(tooltipNotes)}">
-                            </div>
-                        </div>
-                        ${this.renderBarHints(task)}
-                    </div>
-                </div>
-            `;
-        }).join('');
-
-        // 新渲染的任务行滚动位置为 0：定位时间轴并与表头对齐
-        this.positionTimeline(timeRange, cellWidth);
-
-        // 绑定任务事件
-        this.elements.ganttTasks.querySelectorAll('.task-checkbox').forEach(checkbox => {
-            checkbox.addEventListener('click', (e) => {
-                e.stopPropagation();
-                this.toggleTaskComplete(checkbox.dataset.taskId);
-            });
-        });
-
-        this.elements.ganttTasks.querySelectorAll('.task-name').forEach(el => {
-            el.addEventListener('click', () => {
-                this.openTaskModal(el.closest('.gantt-task-row').dataset.taskId);
-            });
-        });
-
-        // 甘特条点击（非拖拽时）
-        this.elements.ganttTasks.querySelectorAll('.gantt-bar').forEach(bar => {
-            bar.addEventListener('click', (e) => {
-                // 如果正在拖拽，不触发点击
-                if (AppState.isDragging) return;
-                // 如果点击的是拖拽手柄，不触发点击
-                if (e.target.classList.contains('gantt-bar-handle')) return;
-                this.openTaskModal(bar.dataset.taskId);
-            });
-        });
-
-        // 绑定 Tooltip 事件
-        this.bindTooltipEvents();
     },
 
     // ==========================================
     // Tooltip 功能
     // ==========================================
 
-    bindTooltipEvents() {
-        const tooltip = document.getElementById('globalTooltip');
-        if (!tooltip) return;
+    handleBarPointerOver(e) {
+        const bar = e.target.closest?.('.gantt-bar');
+        if (!bar || bar === this.tooltipBar) return;
+        this.tooltipBar = bar;
 
-        this.elements.ganttTasks.querySelectorAll('.gantt-bar').forEach(bar => {
-            bar.addEventListener('mouseenter', (e) => {
-                const time = bar.dataset.tooltipTime;
-                const notes = bar.dataset.tooltipNotes;
+        const tooltip = this.elements.tooltip;
+        tooltip.querySelector('.tooltip-title').textContent = bar.dataset.tooltipTitle || '';
+        tooltip.querySelector('.tooltip-time').textContent = bar.dataset.tooltipTime || '';
+        tooltip.querySelector('.tooltip-project').textContent = bar.dataset.tooltipProject || '';
+        tooltip.querySelector('.tooltip-notes').textContent = bar.dataset.tooltipNotes || '';
 
-                if (!time) return;
-
-                // 设置 tooltip 内容
-                tooltip.querySelector('.tooltip-time').textContent = time;
-                tooltip.querySelector('.tooltip-notes').textContent = notes || '';
-
-                // 计算位置
-                const rect = bar.getBoundingClientRect();
-                const tooltipRect = tooltip.getBoundingClientRect();
-
-                // 显示 tooltip 以获取其尺寸
-                tooltip.classList.add('visible');
-
-                // 居中于任务条下方
-                let left = rect.left + (rect.width / 2) - (tooltip.offsetWidth / 2);
-                let top = rect.bottom + 10;
-
-                // 边界检查
-                if (left < 10) left = 10;
-                if (left + tooltip.offsetWidth > window.innerWidth - 10) {
-                    left = window.innerWidth - tooltip.offsetWidth - 10;
-                }
-
-                tooltip.style.left = `${left}px`;
-                tooltip.style.top = `${top}px`;
-            });
-
-            bar.addEventListener('mouseleave', () => {
-                tooltip.classList.remove('visible');
-            });
-        });
+        // 先读取尺寸，再一次性写入位置：位于任务条下方、指针附近；下方放不下时翻到上方
+        const rect = bar.getBoundingClientRect();
+        const width = tooltip.offsetWidth;
+        const height = tooltip.offsetHeight;
+        const margin = 8;
+        const left = Math.max(margin, Math.min(window.innerWidth - width - margin, e.clientX - width / 2));
+        const below = rect.bottom + margin;
+        const top = below + height > window.innerHeight - margin ? Math.max(margin, rect.top - height - margin) : below;
+        tooltip.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
+        tooltip.classList.add('visible');
     },
 
-    // ==========================================
-    // 时间轴缩放功能
-    // ==========================================
+    handleBarPointerOut(e) {
+        if (this.tooltipBar && !this.tooltipBar.contains(e.relatedTarget)) this.hideTooltip();
+    },
 
-    bindTimelineZoom() {
-        // 缩放级别状态（存储在 AppState 中）
-        if (!AppState.zoomLevel) {
-            AppState.zoomLevel = 1; // 默认缩放级别
-        }
-
-        // 绑定滚轮事件到时间轴头部
-        this.elements.timelineHeader.addEventListener('wheel', (e) => {
-            // 只在日视图下启用缩放；以横向为主的滚动（触控板左右滑动）交给浏览器正常滚动
-            if (AppState.viewMode !== 'day' || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
-
-            e.preventDefault();
-
-            // 根据滚轮方向调整缩放级别
-            const delta = e.deltaY > 0 ? -0.1 : 0.1;
-            AppState.zoomLevel = Math.max(0.5, Math.min(3, AppState.zoomLevel + delta));
-
-            // 重新渲染当前视图（项目或汇总）以应用新的缩放级别
-            this.renderMainView();
-        }, { passive: false });
+    hideTooltip() {
+        if (!this.tooltipBar) return;
+        this.tooltipBar = null;
+        this.elements.tooltip.classList.remove('visible');
     },
 
     // ==========================================
@@ -1381,16 +1651,9 @@ const UI = {
     selectProject(projectId) {
         AppState.currentProjectId = projectId;
         AppState.isSummaryView = false;
-
-        // 更新侧边栏选中状态
-        this.elements.summaryViewEntry.classList.remove('active');
-
         this.render();
-
-        // 移动端关闭侧边栏
-        if (window.innerWidth <= 768) {
-            document.querySelector('.sidebar').classList.remove('open');
-        }
+        // 移动端选择后收起侧边栏
+        this.closeSidebar();
     },
 
     openProjectModal(projectId = null) {
@@ -1402,13 +1665,13 @@ const UI = {
                 this.elements.projectModalTitle.textContent = '编辑项目';
                 this.elements.projectName.value = project.name;
                 this.elements.projectId.value = project.id;
-                this.elements.deleteProject.style.display = 'block';
+                this.elements.deleteProject.hidden = false;
             }
         } else {
             this.elements.projectModalTitle.textContent = '新建项目';
             this.elements.projectForm.reset();
             this.elements.projectId.value = '';
-            this.elements.deleteProject.style.display = 'none';
+            this.elements.deleteProject.hidden = true;
         }
 
         modal.classList.add('active');
@@ -1459,27 +1722,57 @@ const UI = {
 
     },
 
-    deleteProject() {
+    async deleteProject() {
         const id = this.elements.projectId.value;
-        if (!id) return;
+        const project = AppState.data.projects.find(p => p.id === id);
+        if (!project) return;
+        const profile = AppState.profile;
 
-        if (confirm('确定要删除这个项目吗？所有任务都将被删除。')) {
-            AppState.data.projects = AppState.data.projects.filter(p => p.id !== id);
+        const taskCount = (project.tasks || []).length;
+        const confirmed = await this.confirmDialog({
+            title: `删除项目“${project.name}”？`,
+            message: taskCount > 0 ? `项目中的 ${taskCount} 个任务会一并删除，此操作无法撤销。` : '此操作无法撤销。',
+            confirmText: '删除项目',
+            danger: true
+        });
+        // 等待确认期间档案可能已切换，或项目已在其他标签页被删除
+        if (!confirmed || AppState.profile !== profile || !AppState.data.projects.some(p => p.id === id)) return;
 
-            if (AppState.currentProjectId === id) {
-                AppState.currentProjectId = AppState.data.projects[0]?.id || null;
-            }
+        AppState.data.projects = AppState.data.projects.filter(p => p.id !== id);
 
-            AppState.save();
-            this.closeProjectModal();
-            this.render();
-            this.showToast('项目已删除', 'success');
+        if (AppState.currentProjectId === id) {
+            AppState.currentProjectId = AppState.data.projects[0]?.id || null;
         }
+
+        AppState.save();
+        this.closeProjectModal();
+        this.render();
+        this.showToast('项目已删除', 'success');
     },
 
     // ==========================================
     // 任务操作
     // ==========================================
+
+    // 选中颜色：预设色高亮对应的色块，其余颜色显示在“自定义”按钮上
+    setTaskColor(color) {
+        const value = this.safeColor(color);
+        this.elements.taskColorValue.value = value;
+        let isPreset = false;
+        this.elements.colorPicker.querySelectorAll('.color-option').forEach(btn => {
+            const active = btn.dataset.color === value;
+            btn.classList.toggle('active', active);
+            if (active) isPreset = true;
+        });
+        const custom = this.elements.customColorBtn;
+        custom.classList.toggle('active', !isPreset);
+        if (isPreset) {
+            custom.style.removeProperty('--custom-color');
+        } else {
+            custom.style.setProperty('--custom-color', value);
+            this.elements.customColorPicker.value = value;
+        }
+    },
 
     openTaskModal(taskId = null) {
         const modal = this.elements.taskModal;
@@ -1490,118 +1783,63 @@ const UI = {
             return;
         }
 
-        // 设置默认日期时间（datetime-local格式: YYYY-MM-DDTHH:mm）
-        const today = DateUtils.toInputValue(new Date());
-        const nextWeek = DateUtils.toInputValue(new Date(Date.now() + 7 * 24 * 60 * 60 * 1000));
-
-        // 重置提醒设置和任务重复到默认值
-        const resetReminderSettings = () => {
-            this.elements.reminderEnabled.checked = false;
-            this.elements.reminderSettings.style.display = 'none';
-            this.elements.reminderBrowser.checked = true;
-            this.elements.reminderEmail.checked = false;
-            this.elements.remind0.checked = false;
-            this.elements.remind1.checked = true;
-            this.elements.remind3.checked = false;
-            this.elements.remind7.checked = false;
-            this.elements.remindCustom.checked = false;
-            this.elements.remindCustomDays.value = 14;
-            // 任务重复
-            this.elements.taskRecurrence.value = '0';
-            this.elements.recurrenceCustomRow.style.display = 'none';
-            this.elements.recurrenceCustomDays.value = 14;
-        };
-
-        // 加载提醒设置的辅助函数
+        // 载入提醒设置与任务重复；新任务使用默认值
         const loadReminderSettings = (reminder, recurrence) => {
-            // 提醒设置
-            if (!reminder) {
-                this.elements.reminderEnabled.checked = false;
-                this.elements.reminderSettings.style.display = 'none';
-                this.elements.reminderBrowser.checked = true;
-                this.elements.reminderEmail.checked = false;
-                this.elements.remind0.checked = false;
-                this.elements.remind1.checked = true;
-                this.elements.remind3.checked = false;
-                this.elements.remind7.checked = false;
-                this.elements.remindCustom.checked = false;
-                this.elements.remindCustomDays.value = 14;
-            } else {
-                this.elements.reminderEnabled.checked = reminder.enabled;
-                this.elements.reminderSettings.style.display = reminder.enabled ? 'block' : 'none';
-                this.elements.reminderBrowser.checked = reminder.methods?.browser ?? true;
-                this.elements.reminderEmail.checked = reminder.methods?.email ?? false;
+            const enabled = Boolean(reminder?.enabled);
+            const timing = Array.isArray(reminder?.timing) ? reminder.timing : [1];
+            this.elements.reminderEnabled.checked = enabled;
+            this.elements.reminderSettings.hidden = !enabled;
+            this.elements.reminderBrowser.checked = reminder?.methods?.browser ?? true;
+            this.elements.reminderEmail.checked = reminder?.methods?.email ?? false;
 
-                // 提醒时间
-                const timing = reminder.timing || [1];
-                this.elements.remind0.checked = timing.includes(0);
-                this.elements.remind1.checked = timing.includes(1);
-                this.elements.remind3.checked = timing.includes(3);
-                this.elements.remind7.checked = timing.includes(7);
+            // 提醒时间
+            this.elements.remind0.checked = timing.includes(0);
+            this.elements.remind1.checked = timing.includes(1);
+            this.elements.remind3.checked = timing.includes(3);
+            this.elements.remind7.checked = timing.includes(7);
 
-                // 检查是否有自定义时间
-                const customTiming = timing.find(t => ![0, 1, 3, 7].includes(t));
-                this.elements.remindCustom.checked = !!customTiming;
-                this.elements.remindCustomDays.value = customTiming || 14;
-            }
+            // 检查是否有自定义时间
+            const customTiming = timing.find(t => ![0, 1, 3, 7].includes(t));
+            this.elements.remindCustom.checked = !!customTiming;
+            this.elements.remindCustomDays.value = customTiming || 14;
 
             // 任务重复
             const standardRecurrences = [0, 1, 7, 14, 30, 90, 180, 365];
-            const rec = recurrence || 0;
-            if (standardRecurrences.includes(rec)) {
-                this.elements.taskRecurrence.value = rec.toString();
-                this.elements.recurrenceCustomRow.style.display = 'none';
-            } else {
-                this.elements.taskRecurrence.value = 'custom';
-                this.elements.recurrenceCustomRow.style.display = 'flex';
-                this.elements.recurrenceCustomDays.value = rec;
-            }
+            const rec = Number(recurrence) || 0;
+            const isCustom = !standardRecurrences.includes(rec);
+            this.elements.taskRecurrence.value = isCustom ? 'custom' : String(rec);
+            this.elements.recurrenceCustomRow.hidden = !isCustom;
+            this.elements.recurrenceCustomDays.value = isCustom ? rec : 14;
         };
 
-        if (taskId) {
-            const task = project.tasks.find(t => t.id === taskId);
-            if (task) {
-                this.elements.modalTitle.textContent = '编辑任务';
-                this.elements.taskName.value = task.name;
-                // datetime-local 输入框不接受带时区的 ISO 值（旧版周期任务曾这样保存），统一转换为本地时间
-                this.elements.startDate.value = DateUtils.toInputValue(task.startDate);
-                this.elements.endDate.value = DateUtils.toInputValue(task.endDate);
+        const task = taskId ? project.tasks.find(t => t.id === taskId) : null;
+        if (taskId && !task) return;
 
-                this.elements.taskNotes.value = task.notes || '';
-                this.elements.taskId.value = task.id;
-                this.elements.taskColorValue.value = task.color || '#6366f1';
-                this.elements.deleteTask.style.display = 'block';
-
-                // 设置颜色选择
-                this.elements.colorPicker.querySelectorAll('.color-option').forEach(btn => {
-                    btn.classList.toggle('active', btn.dataset.color === (task.color || '#6366f1'));
-                });
-
-                // 加载提醒设置和任务重复
-                loadReminderSettings(task.reminder, task.recurrence);
-            }
+        if (task) {
+            this.elements.modalTitle.textContent = '编辑任务';
+            this.elements.taskName.value = task.name;
+            // datetime-local 输入框不接受带时区的 ISO 值（旧版周期任务曾这样保存），统一转换为本地时间
+            this.elements.startDate.value = DateUtils.toInputValue(task.startDate);
+            this.elements.endDate.value = DateUtils.toInputValue(task.endDate);
+            this.elements.taskNotes.value = task.notes || '';
+            this.elements.taskId.value = task.id;
+            this.setTaskColor(task.color);
+            loadReminderSettings(task.reminder, task.recurrence);
         } else {
             this.elements.modalTitle.textContent = '添加任务';
             this.elements.taskForm.reset();
-            this.elements.startDate.value = today;
-            this.elements.endDate.value = nextWeek;
-
+            // 设置默认日期时间（datetime-local格式: YYYY-MM-DDTHH:mm）
+            this.elements.startDate.value = DateUtils.toInputValue(new Date());
+            this.elements.endDate.value = DateUtils.toInputValue(new Date(Date.now() + 7 * 24 * 60 * 60 * 1000));
             this.elements.taskId.value = '';
-
             // 生成随机颜色（避免与现有任务重复）
-            const randomColor = this.generateRandomColor();
-            this.elements.taskColorValue.value = randomColor;
-            this.elements.deleteTask.style.display = 'none';
-
-            // 设置颜色选择器的激活状态
-            this.elements.colorPicker.querySelectorAll('.color-option').forEach(btn => {
-                btn.classList.toggle('active', btn.dataset.color === randomColor);
-            });
-
-            // 重置提醒设置
-            resetReminderSettings();
+            this.setTaskColor(this.generateRandomColor());
+            loadReminderSettings(null, 0);
         }
 
+        this.elements.deleteTask.hidden = !task;
+        // 结束时间不早于开始时间；上一次打开时留下的限制不能带到这次
+        this.elements.endDate.min = this.elements.startDate.value;
         this.elements.reminderBrowserHint.textContent = Reminders.permissionHint();
         modal.classList.add('active');
         this.elements.taskName.focus();
@@ -1715,18 +1953,28 @@ const UI = {
         return Number.isInteger(days) && days >= 1 && days <= 365 ? days : null;
     },
 
-    deleteTask() {
-        const project = AppState.getCurrentProject();
+    async deleteTask() {
+        const projectId = AppState.currentProjectId;
         const id = this.elements.taskId.value;
-        if (!project || !id) return;
+        const task = AppState.getCurrentProject()?.tasks.find(t => t.id === id);
+        if (!task) return;
+        const profile = AppState.profile;
 
-        if (confirm('确定要删除这个任务吗？')) {
-            project.tasks = project.tasks.filter(t => t.id !== id);
-            AppState.save();
-            this.closeTaskModal();
-            this.render();
-            this.showToast('任务已删除', 'success');
-        }
+        const confirmed = await this.confirmDialog({
+            title: `删除任务“${task.name}”？`,
+            message: '此操作无法撤销。',
+            confirmText: '删除任务',
+            danger: true
+        });
+        // 等待确认期间档案或当前项目可能已变化
+        const project = AppState.getCurrentProject();
+        if (!confirmed || AppState.profile !== profile || !project || project.id !== projectId) return;
+
+        project.tasks = project.tasks.filter(t => t.id !== id);
+        AppState.save();
+        this.closeTaskModal();
+        this.render();
+        this.showToast('任务已删除', 'success');
     },
 
     toggleTaskComplete(taskId) {
@@ -1923,17 +2171,22 @@ const UI = {
                 // 下载会整体替换本地数据：本地已有项目时先确认，云端较旧时特别提示
                 if (AppState.data.projects.length > 0) {
                     const stale = (cloudData.lastModified || 0) < (AppState.data.lastModified || 0);
-                    const message = [
-                        `将用云端数据替换档案“${profile}”的全部本地数据。`,
-                        `本地：${this.describeData(AppState.data)}`,
-                        `云端：${this.describeData(cloudData)}`,
-                        stale ? '注意：云端数据比本地旧，本地较新的修改会丢失。' : '',
-                        '确定下载吗？'
-                    ].filter(Boolean).join('\n');
-                    if (!confirm(message)) {
+                    const confirmed = await this.confirmDialog({
+                        title: '用云端数据替换本地数据？',
+                        message: `档案“${profile}”的全部本地数据将被云端数据替换。`,
+                        details: [
+                            `本地：${this.describeData(AppState.data)}`,
+                            `云端：${this.describeData(cloudData)}`,
+                            stale ? { text: '云端数据比本地旧，本地较新的修改会丢失。', warning: true } : null
+                        ],
+                        confirmText: '下载并替换',
+                        danger: stale
+                    });
+                    if (!confirmed) {
                         this.showToast('已取消下载，本地数据未更改', 'warning');
                         return;
                     }
+                    if (UserManager.getCurrentUser() !== profile || AppState.profile !== profile) return;
                 }
 
                 // 本地已与云端一致，等待中的自动上传不再需要
@@ -2029,13 +2282,17 @@ const UI = {
                 backup.profile && backup.profile !== profile ? `来自档案“${backup.profile}”` : '',
                 Number.isFinite(exportedAt.getTime()) ? `导出于 ${exportedAt.toLocaleString('zh-CN')}` : ''
             ].filter(Boolean).join('，');
-            const message = [
-                `将用备份文件替换档案“${profile}”的全部本地数据。`,
-                `当前：${this.describeData(AppState.data)}`,
-                `备份：${this.describeData(backup.data)}${source ? `（${source}）` : ''}`,
-                '此操作无法撤销，建议先导出当前数据。确定恢复吗？'
-            ].join('\n');
-            if (!confirm(message)) return;
+            const confirmed = await this.confirmDialog({
+                title: '用备份文件替换当前数据？',
+                message: `档案“${profile}”的全部本地数据将被备份文件替换，此操作无法撤销。建议先导出当前数据。`,
+                details: [
+                    `当前：${this.describeData(AppState.data)}`,
+                    `备份：${this.describeData(backup.data)}${source ? `（${source}）` : ''}`
+                ],
+                confirmText: '恢复备份',
+                danger: true
+            });
+            if (!confirmed || UserManager.getCurrentUser() !== profile || AppState.profile !== profile) return;
         }
 
         const previous = AppState.data;
@@ -2055,26 +2312,16 @@ const UI = {
     // 工具方法
     // ==========================================
 
+    // 预设颜色，与任务表单中的色块一致
+    presetColors: ['#6366f1', '#8b5cf6', '#ec4899', '#f43f5e', '#f59e0b', '#10b981', '#06b6d4', '#3b82f6'],
+
     // 生成随机颜色（避免与现有任务重复）
     generateRandomColor() {
         const project = AppState.getCurrentProject();
         const existingColors = project?.tasks?.map(t => t.color) || [];
 
-        // 预设颜色池
-        const colorPool = [
-            '#6366f1', // 靛蓝
-            '#8b5cf6', // 紫色
-            '#ec4899', // 粉色
-            '#f43f5e', // 玫瑰
-            '#f59e0b', // 琥珀
-            '#10b981', // 翡翠
-            '#14b8a6', // 青色
-            '#06b6d4', // 天蓝
-            '#3b82f6', // 蓝色
-        ];
-
-        // 找到未使用的颜色
-        const availableColors = colorPool.filter(color => !existingColors.includes(color));
+        // 找到未使用的预设颜色
+        const availableColors = this.presetColors.filter(color => !existingColors.includes(color));
 
         if (availableColors.length > 0) {
             // 随机选择一个未使用的颜色
@@ -2111,26 +2358,19 @@ const UI = {
     },
 
     showToast(message, type = 'success', duration = 3000) {
+        const icons = { success: 'success', error: 'error', warning: 'warning', info: 'bell' };
         const toast = document.createElement('div');
-        toast.className = `toast ${type}`;
-
-        const icons = {
-            success: '✅',
-            error: '❌',
-            warning: '⚠️',
-            info: '🔔'
-        };
-
+        toast.className = `toast ${icons[type] ? type : 'success'}`;
         toast.innerHTML = `
-            <span class="toast-icon">${icons[type]}</span>
+            <span class="toast-icon">${this.icon(icons[type] || icons.success)}</span>
             <span class="toast-message">${this.escapeHtml(message)}</span>
         `;
 
         this.elements.toastContainer.appendChild(toast);
 
         setTimeout(() => {
-            toast.style.animation = 'slideIn 0.3s ease reverse';
-            setTimeout(() => toast.remove(), 300);
+            toast.classList.add('leaving');
+            setTimeout(() => toast.remove(), 220);
         }, duration);
     },
 
@@ -2179,27 +2419,36 @@ const UI = {
         Reminders.check();
     },
 
-    handleLogout() {
-        if (confirm('确定要退出登录吗？')) {
-            AppState.cancelAutoSync();
-            UserManager.logout();
-            CloudAPI.init();
+    async handleLogout() {
+        const profile = AppState.profile;
+        const confirmed = await this.confirmDialog({
+            title: '退出当前档案？',
+            message: '项目数据仍保存在此浏览器中，再次输入同一档案名即可继续使用。',
+            confirmText: '退出'
+        });
+        if (!confirmed || AppState.profile !== profile) return;
 
-            // 重置状态
-            AppState.loadProfile(null);
+        // 退出前把等待中的修改送往云端
+        AppState.flushPendingSync();
+        UserManager.logout();
+        CloudAPI.init();
 
-            // 显示登录框
-            this.elements.loginModal.classList.add('active');
-            this.elements.loginUsername.value = '';
+        // 重置状态
+        AppState.loadProfile(null);
 
-            // 更新用户显示
-            this.updateUserDisplay();
+        // 显示登录框
+        this.closeAllModals();
+        this.elements.loginModal.classList.add('active');
+        this.elements.loginUsername.value = '';
 
-            // 渲染界面
-            this.render();
+        // 更新用户显示
+        this.updateUserDisplay();
 
-            this.showToast('已退出登录', 'success');
-        }
+        // 渲染界面
+        this.render();
+        this.elements.loginUsername.focus();
+
+        this.showToast('已退出登录', 'success');
     },
 
     updateUserDisplay() {
@@ -2209,13 +2458,12 @@ const UI = {
 
         if (user) {
             this.elements.userName.textContent = user;
-            this.elements.userAvatar.textContent = user.charAt(0).toUpperCase();
-            this.elements.logoutBtn.style.display = 'flex';
+            this.elements.userAvatar.textContent = [...user][0].toUpperCase();
         } else {
             this.elements.userName.textContent = '未登录';
-            this.elements.userAvatar.textContent = '👤';
-            this.elements.logoutBtn.style.display = 'none';
+            this.elements.userAvatar.innerHTML = this.icon('user');
         }
+        this.elements.logoutBtn.hidden = !user;
     },
 
     // ==========================================
@@ -2225,6 +2473,11 @@ const UI = {
     // 其他标签页修改 localStorage 时触发（本页自己的写入不会触发）
     handleStorageChange(event) {
         if (event.storageArea !== localStorage) return;
+        if (event.key === 'gantt_theme') {
+            const theme = this.storedTheme();
+            if (theme) this.applyTheme(theme);
+            return;
+        }
         if (this.followActiveProfile()) return;
 
         const profile = AppState.profile;
@@ -2269,18 +2522,15 @@ const UI = {
     closeAllModals() {
         [this.elements.taskModal, this.elements.projectModal, this.elements.settingsModal,
             this.elements.exportModal, this.elements.overdueModal].forEach(modal => modal.classList.remove('active'));
-        document.querySelector('.preview-fullscreen-overlay')?.remove();
+        this.closeDialog(false);
+        this.closeFullscreenPreview();
+        this.hideTooltip();
     },
 
     checkLoginStatus() {
-        if (UserManager.isLoggedIn()) {
-            // 已登录，隐藏登录框
-            this.elements.loginModal.classList.remove('active');
-            this.updateUserDisplay();
-        } else {
-            // 未登录，显示登录框
-            this.elements.loginModal.classList.add('active');
-        }
+        // 登录框默认不显示，已登录时刷新页面不会闪现
+        this.elements.loginModal.classList.toggle('active', !UserManager.isLoggedIn());
+        this.updateUserDisplay();
     },
 
     // ==========================================
@@ -2318,102 +2568,33 @@ const UI = {
         this.elements.addTaskBtn.disabled = true;
 
         if (allTasks.length === 0) {
-            this.elements.emptyState.style.display = 'block';
-            this.elements.ganttHeader.style.display = 'none';
-            this.elements.ganttBody.style.display = 'none';
+            if (AppState.data.projects.length === 0) {
+                this.showEmptyState('开始管理你的项目', '创建一个新项目或选择现有项目来查看甘特图', true);
+            } else {
+                this.showEmptyState('没有未完成的任务', '所有任务都已完成，或还没有添加任务。在左侧选择项目即可添加。', false);
+            }
             return;
         }
 
-        this.elements.emptyState.style.display = 'none';
-        this.elements.ganttHeader.style.display = 'flex';
-        this.elements.ganttBody.style.display = 'block';
-
-        // 计算时间范围
-        const timeRange = this.calculateTimeRange(allTasks);
-
-        // 渲染时间轴头部
-        this.renderTimelineHeader(timeRange);
-
-        // 渲染任务（不排序，因为已经排好了）
-        this.renderSummaryTasks(allTasks, timeRange);
-    },
-
-    renderSummaryTasks(tasks, timeRange) {
-        // 与 renderTasks 共用定位逻辑，但点击后跳转到所属项目
-        const cellWidth = this.getCellWidth(timeRange.viewMode);
-        const gridHtml = this.renderGridHtml(timeRange, cellWidth);
-
-        this.elements.ganttTasks.innerHTML = tasks.map(task => {
-            const { left, width } = this.calculateBarPosition(task, timeRange, cellWidth);
-            const tooltipTime = this.formatTaskTime(task);
-            const tooltipNotes = task.notes?.trim() || '';
-
-            return `
-                <div class="gantt-task-row" data-task-id="${this.escapeHtml(task.id)}" data-project-id="${this.escapeHtml(task.projectId)}">
-                    <div class="task-info">
-                        <span class="task-name" role="button" tabindex="0">${this.escapeHtml(task.name)}</span>
-                        <span class="task-project" title="所属项目">${this.escapeHtml(task.projectName)}</span>
-                    </div>
-                    <div class="task-timeline-wrap">
-                        <div class="task-timeline">
-                            <div class="timeline-grid">
-                                ${gridHtml}
-                            </div>
-                            <div class="gantt-bar"
-                                 style="left: ${left}px; width: ${width}px; background: ${this.safeColor(task.color)};"
-                                 data-task-id="${this.escapeHtml(task.id)}"
-                                 data-project-id="${this.escapeHtml(task.projectId)}"
-                                 data-tooltip-time="${this.escapeHtml(tooltipTime)}"
-                                 data-tooltip-notes="${this.escapeHtml(tooltipNotes)}">
-                            </div>
-                        </div>
-                        ${this.renderBarHints(task)}
-                    </div>
-                </div>
-            `;
-        }).join('');
-
-        // 新渲染的任务行滚动位置为 0：定位时间轴并与表头对齐
-        this.positionTimeline(timeRange, cellWidth);
-
-        // 绑定点击事件 - 跳转到项目视图
-        this.elements.ganttTasks.querySelectorAll('.gantt-task-row').forEach(row => {
-            row.addEventListener('click', () => {
-                const projectId = row.dataset.projectId;
-                const taskId = row.dataset.taskId;
-                this.navigateToTask(projectId, taskId);
-            });
-        });
-
-        this.elements.ganttTasks.querySelectorAll('.gantt-bar').forEach(bar => {
-            bar.addEventListener('click', (e) => {
-                e.stopPropagation();
-                const projectId = bar.dataset.projectId;
-                const taskId = bar.dataset.taskId;
-                this.navigateToTask(projectId, taskId);
-            });
-        });
-
-        // 绑定 Tooltip 事件
-        this.bindTooltipEvents();
+        this.showChart();
+        this.renderChart(allTasks, { summary: true });
     },
 
     navigateToTask(projectId, taskId) {
         // 切换到项目视图
-        AppState.isSummaryView = false;
         this.selectProject(projectId);
 
-        // 滚动到任务并高亮
-        setTimeout(() => {
-            const taskRow = document.querySelector(`.gantt-task-row[data-task-id="${CSS.escape(taskId)}"]`);
-            if (taskRow) {
-                taskRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                taskRow.style.background = 'rgba(99, 102, 241, 0.3)';
-                setTimeout(() => {
-                    taskRow.style.background = '';
-                }, 2000);
-            }
-        }, 100);
+        const row = this.elements.ganttTasks.querySelector(`.gantt-task-row[data-task-id="${CSS.escape(taskId)}"]`);
+        if (!row) return;
+
+        // 任务条不在今天附近时直接滚动到它，并把该行滚到可见区域中部
+        const metrics = this.timeline.rows.find(item => item.element === row);
+        if (metrics && (metrics.leftVisible || metrics.rightVisible)) this.scrollToBar(row, false);
+        const viewport = this.elements.ganttViewport;
+        viewport.scrollTop = Math.max(0, row.offsetTop - (viewport.clientHeight - row.offsetHeight) / 2);
+
+        row.classList.add('highlight');
+        setTimeout(() => row.classList.remove('highlight'), 2000);
     },
 
     // ==========================================
@@ -2468,34 +2649,37 @@ const UI = {
             </div>
         `).join('');
 
-        // 绑定操作按钮事件
-        this.elements.overdueTaskList.querySelectorAll('.overdue-action-btn').forEach(btn => {
-            btn.addEventListener('click', () => {
-                const taskItem = btn.closest('.overdue-task-item');
-                let { action, days } = btn.dataset;
-
-                if (action === 'custom') {
-                    const input = prompt('请输入延长的天数（1-365）：', '7');
-                    // 取消输入时保留原有选择
-                    if (input === null) return;
-                    const value = Number(input.trim());
-                    if (!Number.isInteger(value) || value < 1 || value > 365) {
-                        this.showToast('请输入 1 到 365 之间的整数天数', 'warning');
-                        return;
-                    }
-                    action = 'extend';
-                    days = String(value);
-                    btn.textContent = `+${value}天`;
-                }
-
-                // 同一任务只保留当前选中的操作
-                taskItem.querySelectorAll('.overdue-action-btn').forEach(b => b.classList.toggle('active', b === btn));
-                taskItem.dataset.selectedAction = action;
-                taskItem.dataset.extendDays = days || '';
-            });
-        });
-
         this.elements.overdueModal.classList.add('active');
+    },
+
+    // 选择某个过期任务的处理方式（确认前可以更改）
+    async handleOverdueAction(e) {
+        const btn = e.target.closest('.overdue-action-btn');
+        if (!btn) return;
+        const taskItem = btn.closest('.overdue-task-item');
+        let { action, days } = btn.dataset;
+
+        if (action === 'custom') {
+            const value = await this.promptNumber({
+                title: '延长多少天？',
+                message: '新的截止日期从今天起计算。',
+                value: taskItem.dataset.extendDays || 7,
+                min: 1,
+                max: 365,
+                suffix: '天',
+                confirmText: '延长'
+            });
+            // 取消输入时保留原有选择；等待期间列表可能已被替换
+            if (value === null || !document.contains(btn)) return;
+            action = 'extend';
+            days = String(value);
+            btn.textContent = `+${value}天`;
+        }
+
+        // 同一任务只保留当前选中的操作
+        taskItem.querySelectorAll('.overdue-action-btn').forEach(b => b.classList.toggle('active', b === btn));
+        taskItem.dataset.selectedAction = action;
+        taskItem.dataset.extendDays = days || '';
     },
 
     // 延长过期任务：新的截止日期为"今天 + days 天"（保留原时刻）。若在已过去的截止日期上累加，
@@ -2613,122 +2797,98 @@ const UI = {
 
     closeExportModal() {
         this.elements.exportModal.classList.remove('active');
+        this.exportCanvas = null;
     },
 
+    exportOptions() {
+        const checked = name => document.querySelector(`input[name="${name}"]:checked`)?.value;
+        return {
+            size: checked('exportSize') || 'a4-landscape',
+            version: checked('exportVersion') || 'simple',
+            style: checked('exportStyle') || 'dark'
+        };
+    },
+
+    // 生成导出画布并在预览区显示缩略图。连续切换选项时只保留最后一次请求的结果。
     async updateExportPreview() {
         const exportData = this.getExportData();
         if (!exportData) return;
 
-        // 显示加载占位符
-        this.elements.exportPreview.innerHTML = '<div class="preview-placeholder">生成预览中...</div>';
+        const requestId = this.exportRequestId = (this.exportRequestId || 0) + 1;
+        this.exportCanvas = null;
+        if (!this.elements.exportPreview.querySelector('canvas')) {
+            this.elements.exportPreview.innerHTML = '<div class="preview-placeholder">生成预览中...</div>';
+        }
 
         try {
-            // 获取选择的配置
-            const sizeRadio = document.querySelector('input[name="exportSize"]:checked');
-            const versionRadio = document.querySelector('input[name="exportVersion"]:checked');
-            const styleRadio = document.querySelector('input[name="exportStyle"]:checked');
-            const size = sizeRadio ? sizeRadio.value : 'a4-landscape';
-            const version = versionRadio ? versionRadio.value : 'simple';
-            const style = styleRadio ? styleRadio.value : 'dark';
-
-            // 创建预览画布（缩小版本）- 使用增强版导出
+            const { size, version, style } = this.exportOptions();
             const canvas = await EnhancedExport.createCanvas(exportData, size, version, style);
+            // 等待期间选项又变了，或弹窗已关闭：丢弃这次结果
+            if (requestId !== this.exportRequestId || !this.elements.exportModal.classList.contains('active')) return;
+            this.exportCanvas = canvas;
 
-            // 创建缩略图
-            const previewCanvas = document.createElement('canvas');
-            const maxWidth = 400;
-            const maxHeight = 300;
-            const scale = Math.min(maxWidth / canvas.width, maxHeight / canvas.height);
+            // 缩略图按预览区宽度和屏幕像素密度缩小，保持清晰
+            const density = Math.min(window.devicePixelRatio || 1, 2);
+            const scale = Math.min(1, (520 * density) / canvas.width, (360 * density) / canvas.height);
+            const preview = document.createElement('canvas');
+            preview.width = Math.max(1, Math.round(canvas.width * scale));
+            preview.height = Math.max(1, Math.round(canvas.height * scale));
+            preview.style.width = `${Math.round(preview.width / density)}px`;
+            preview.title = '点击查看大图';
+            preview.getContext('2d').drawImage(canvas, 0, 0, preview.width, preview.height);
+            this.elements.exportPreview.replaceChildren(preview);
 
-            previewCanvas.width = canvas.width * scale;
-            previewCanvas.height = canvas.height * scale;
-
-            const ctx = previewCanvas.getContext('2d');
-            ctx.drawImage(canvas, 0, 0, previewCanvas.width, previewCanvas.height);
-
-            // 添加样式和点击事件
-            previewCanvas.style.cursor = 'pointer';
-            previewCanvas.style.border = '1px solid var(--border-color)';
-            previewCanvas.style.borderRadius = 'var(--radius-md)';
-            previewCanvas.title = '点击查看大图';
-
-            previewCanvas.addEventListener('click', () => {
-                this.showFullscreenPreview(canvas);
-            });
-
-            // 显示预览
-            this.elements.exportPreview.innerHTML = '';
-            this.elements.exportPreview.appendChild(previewCanvas);
+            if (canvas.omittedTasks > 0) {
+                this.showToast(`任务过多，图片只包含前 ${exportData.tasks.length - canvas.omittedTasks} 个任务`, 'warning', 6000);
+            }
         } catch (error) {
+            if (requestId !== this.exportRequestId) return;
             console.error('预览生成失败:', error);
             this.elements.exportPreview.innerHTML = '<div class="preview-placeholder">预览生成失败</div>';
         }
     },
 
-    showFullscreenPreview(canvas) {
-        // 创建全屏覆盖层
+    canvasToBlob(canvas) {
+        return new Promise((resolve, reject) => {
+            canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('图片生成失败')), 'image/png');
+        });
+    },
+
+    // 全屏查看当前预览对应的原图
+    async showFullscreenPreview() {
+        const canvas = this.exportCanvas;
+        if (!canvas || document.querySelector('.preview-fullscreen-overlay')) return;
+
         const overlay = document.createElement('div');
         overlay.className = 'preview-fullscreen-overlay';
-        overlay.style.cssText = `
-            position: fixed;
-            top: 0;
-            left: 0;
-            right: 0;
-            bottom: 0;
-            background: rgba(0, 0, 0, 0.9);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            z-index: 10000;
-            cursor: pointer;
-            animation: fadeIn 0.2s ease;
-        `;
-
-        // 创建图片容器
-        const imgContainer = document.createElement('div');
-        imgContainer.style.cssText = `
-            max-width: 90vw;
-            max-height: 90vh;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            gap: 16px;
-        `;
-
-        // 创建全尺寸图片
-        const fullImg = document.createElement('img');
-        fullImg.src = canvas.toDataURL('image/png');
-        fullImg.style.cssText = `
-            max-width: 100%;
-            max-height: calc(90vh - 60px);
-            object-fit: contain;
-            border-radius: 8px;
-            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
-        `;
-
-        // 创建关闭提示
-        const closeHint = document.createElement('div');
-        closeHint.textContent = '点击任意位置关闭';
-        closeHint.style.cssText = `
-            color: white;
-            font-size: 14px;
-            opacity: 0.8;
-        `;
-
-        imgContainer.appendChild(fullImg);
-        imgContainer.appendChild(closeHint);
-        overlay.appendChild(imgContainer);
-
-        // 点击关闭
-        overlay.addEventListener('click', () => {
-            overlay.style.animation = 'fadeOut 0.2s ease';
-            setTimeout(() => overlay.remove(), 200);
+        const image = document.createElement('img');
+        image.alt = '导出预览';
+        const hint = document.createElement('div');
+        hint.className = 'preview-fullscreen-hint';
+        hint.textContent = '点击空白处或按 Esc 关闭';
+        overlay.append(image, hint);
+        overlay.addEventListener('click', (e) => {
+            if (e.target !== image) this.closeFullscreenPreview();
         });
-
-        // 阻止图片点击事件冒泡
-        imgContainer.addEventListener('click', (e) => e.stopPropagation());
-
         document.body.appendChild(overlay);
+
+        try {
+            const url = URL.createObjectURL(await this.canvasToBlob(canvas));
+            overlay.dataset.url = url;
+            // 生成图片期间预览可能已被关闭
+            if (document.contains(overlay)) image.src = url;
+            else URL.revokeObjectURL(url);
+        } catch (error) {
+            this.closeFullscreenPreview();
+            this.showToast('无法显示大图: ' + error.message, 'error');
+        }
+    },
+
+    closeFullscreenPreview() {
+        const overlay = document.querySelector('.preview-fullscreen-overlay');
+        if (!overlay) return;
+        if (overlay.dataset.url) URL.revokeObjectURL(overlay.dataset.url);
+        overlay.remove();
     },
 
     async doExport() {
@@ -2740,27 +2900,22 @@ const UI = {
         const btnLoading = exportBtn.querySelector('.export-btn-loading');
 
         // 显示加载状态
-        btnText.style.display = 'none';
-        btnLoading.style.display = 'inline-flex';
+        btnText.hidden = true;
+        btnLoading.hidden = false;
         exportBtn.disabled = true;
 
         try {
-            // 获取选择的配置
-            const sizeRadio = document.querySelector('input[name="exportSize"]:checked');
-            const versionRadio = document.querySelector('input[name="exportVersion"]:checked');
-            const styleRadio = document.querySelector('input[name="exportStyle"]:checked');
-            const size = sizeRadio ? sizeRadio.value : 'a4-landscape';
-            const version = versionRadio ? versionRadio.value : 'simple';
-            const style = styleRadio ? styleRadio.value : 'dark';
+            // 预览已生成同一张图时直接使用，不重复绘制
+            const { size, version, style } = this.exportOptions();
+            const canvas = this.exportCanvas || await EnhancedExport.createCanvas(exportData, size, version, style);
 
-            // 创建导出画布 - 使用增强版导出
-            const canvas = await EnhancedExport.createCanvas(exportData, size, version, style);
-
-            // 下载图片
+            // 异步编码为文件，不阻塞界面
+            const url = URL.createObjectURL(await this.canvasToBlob(canvas));
             const link = document.createElement('a');
             link.download = `${exportData.name}_甘特图_${DateUtils.toInputValue(new Date()).slice(0, 10)}.png`;
-            link.href = canvas.toDataURL('image/png');
+            link.href = url;
             link.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
 
             this.showToast('导出成功！', 'success');
             this.closeExportModal();
@@ -2768,8 +2923,8 @@ const UI = {
             console.error('导出失败:', error);
             this.showToast('导出失败: ' + error.message, 'error');
         } finally {
-            btnText.style.display = 'inline';
-            btnLoading.style.display = 'none';
+            btnText.hidden = false;
+            btnLoading.hidden = true;
             exportBtn.disabled = false;
         }
     }

@@ -37,29 +37,35 @@ test('task dates parse as local wall-clock dates and convert to datetime-local v
     assert.equal(DateUtils.daysBetween('2026-10-31T23:00', '2026-11-02T00:30'), 2);
 });
 
-test('timeline cells start at midnight and bars align with the header cell containing their dates', () => {
+test('timeline cells start at midnight and bars span the header cells of their dates', () => {
     const { AppState, UI } = setup();
     // Past dates make the range start at the task rather than today, so the layout is deterministic.
     const tasks = [{ startDate: '2020-03-04T09:00', endDate: '2020-03-05T01:00' }];
     const layout = viewMode => {
         AppState.viewMode = viewMode;
         const range = UI.calculateTimeRange(tasks);
-        return { range, bar: UI.calculateBarPosition(tasks[0], range, UI.getCellWidth(viewMode)) };
+        return { range, bar: UI.barCells(tasks[0], range) };
     };
+    const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} ≈ ${expected}`);
 
+    // Bars are measured in header cells from the first cell, so they scale with the cell width.
     const day = layout('day');
     assert.equal(local(day.range.dates[0].date), '2020-02-26');
     assert.equal(day.range.dates[0].date.getHours(), 0);
-    assert.deepEqual({ ...day.bar }, { left: 7 * 40, width: 2 * 40 - 4 }); // Mar 4 and Mar 5 cells
+    assert.deepEqual({ ...day.bar }, { start: 7, span: 2 }); // Mar 4 and Mar 5 cells
 
     const week = layout('week');
     assert.equal(local(week.range.dates[0].date), '2020-03-02'); // first Monday cell
-    assert.equal(week.bar.left, 2 / 7 * 60);
+    near(week.bar.start, 2 / 7);
+    near(week.bar.span, 2 / 7);
 
     const month = layout('month');
     assert.equal(local(month.range.dates[0].date), '2020-02-01');
-    assert.equal(Math.floor(month.bar.left / 80), 1); // March cell, not February
-    assert.ok(Math.abs(month.bar.left - (1 + 3 / 31) * 80) < 1e-6);
+    near(month.bar.start, 1 + 3 / 31); // March cell, not February
+    near(month.bar.span, 2 / 31);
+
+    // Unparseable dates produce an empty bar instead of NaN in the page.
+    assert.deepEqual({ ...UI.barCells({ startDate: 'invalid', endDate: 'invalid' }, day.range) }, { start: 0, span: 0 });
 });
 
 test('timeline positions convert to dates and back in every view, across DST and month lengths', () => {
@@ -80,14 +86,21 @@ test('timeline positions convert to dates and back in every view, across DST and
     }
 });
 
-test('the zoomed cell width is shared by the header, grid lines, and bars', () => {
+test('zoom applies to the day view only, and row status and bar contrast are derived from the task', () => {
     const { AppState, UI } = setup();
     AppState.zoomLevel = 1.5;
-    AppState.viewMode = 'day';
-    const range = UI.calculateTimeRange([{ startDate: '2020-03-04T09:00', endDate: '2020-03-04T10:00' }]);
-    assert.equal(UI.getCellWidth('day'), 60);
-    assert.equal(UI.getCellWidth('week'), 60);
-    assert.match(UI.renderGridHtml(range, UI.getCellWidth('day')), /^<div class="grid-line [^"]*" style="min-width: 60px;">/);
+    assert.deepEqual(['day', 'week', 'month'].map(mode => UI.getCellWidth(mode)), [60, 72, 96]);
+
+    const today = new Date(2026, 9, 6);
+    const due = endDate => UI.dueStatus({ endDate }, today)?.text;
+    assert.deepEqual(['2026-10-03T09:00', '2026-10-06T23:00', '2026-10-08T09:00', '2026-10-13T09:00', '2026-10-14T09:00'].map(due),
+        ['已过期 3 天', '今天到期', '剩 2 天', '剩 7 天', undefined]);
+    assert.equal(UI.dueStatus({ endDate: '2026-10-03T09:00', completed: true }, today), null);
+    assert.equal(UI.dueStatus({ endDate: '2026-10-03T09:00', progress: 100 }, today), null);
+
+    // Light bars get dark text, dark bars get white text.
+    assert.deepEqual(['#fde68a', '#ffffff', '#6366f1', '#111827'].map(color => UI.isLightColor(color)), [true, true, false, false]);
+    assert.equal(UI.formatDateRange({ startDate: '2026-10-03T09:00', endDate: '2026-10-03T18:00' }), `${UI.formatDay(new Date(2026, 9, 3))}`);
 });
 
 test('extending an overdue task counts from today and keeps local wall-clock times', () => {
@@ -143,8 +156,7 @@ test('legacy tasks completed through progress can be marked incomplete', () => {
 
 test('random task colors are always hex values the renderer accepts', () => {
     const { AppState, UI } = setup();
-    AppState.data = { projects: [{ id: 'p', tasks: ['#6366f1', '#8b5cf6', '#ec4899', '#f43f5e', '#f59e0b',
-        '#10b981', '#14b8a6', '#06b6d4', '#3b82f6'].map(color => ({ color })) }] };
+    AppState.data = { projects: [{ id: 'p', tasks: UI.presetColors.map(color => ({ color })) }] };
     AppState.currentProjectId = 'p';
     for (let i = 0; i < 20; i++) {
         const color = UI.generateRandomColor();
