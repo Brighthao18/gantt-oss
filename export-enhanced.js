@@ -1,356 +1,390 @@
 /**
- * 增强版导出功能模块
+ * 甘特图 PNG 导出
  *
- * 功能特性：
- * 1. 时间轴和表头合并在同一行
- * 2. 表头宽度自适应任务名称长度（60-200px）
- * 3. 时间刻度间隔一致且居中对齐
- * 4. 虚线网格更明显（1.5px粗度 + 对比色）
- * 5. 斜线表头（左上到右下）
- * 6. 支持6种样式主题
+ * - 以 2 倍像素密度绘制，放进幻灯片或打印时文字与线条保持清晰；
+ *   内容很长时按浏览器的画布上限降低倍数，仍放不下则只绘制前面的任务并告知调用方。
+ * - 三种页面尺寸决定宽度和最小高度；任务多或备注长时图片向下加高，不截断内容。
+ * - 六套主题各有自己的底纹、边框和任务条画法，而不只是换一组颜色。
  *
  * index.html 在 app.js 之前加载此文件，UI.updateExportPreview 与 UI.doExport 调用 EnhancedExport.createCanvas。
  */
 
 const EnhancedExport = {
+    // 页面尺寸（逻辑像素，96dpi 下的 A4 与常见手机屏幕）
+    sizes: {
+        'a4-landscape': { width: 1123, height: 794 },
+        'a4-portrait': { width: 794, height: 1123 },
+        'mobile': { width: 375, height: 667 }
+    },
+
+    // 浏览器对画布边长和总像素数有上限（移动端 Safari 最严格），超过后会得到一张空白图
+    MAX_SIDE: 16000,
+    MAX_AREA: 16000000,
+
+    fonts: {
+        sans: '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif',
+        serif: 'Georgia, "Times New Roman", "Songti SC", "SimSun", serif',
+        mono: '"SF Mono", Consolas, "Courier New", "PingFang SC", "Microsoft YaHei", monospace',
+        round: '"Comic Sans MS", "Chalkboard SE", "Yuanti SC", "YouYuan", "PingFang SC", "Microsoft YaHei", sans-serif',
+        kai: '"Kaiti SC", KaiTi, STKaiti, "Songti SC", "SimSun", serif'
+    },
+
     /**
-     * 创建增强版导出画布
-     * @param {Object} project - 项目对象
-     * @param {string} size - 尺寸 ('a4-landscape', 'a4-portrait', 'mobile')
-     * @param {string} version - 版本 ('simple', 'detailed')
-     * @param {string} style - 样式 ('dark', 'light', 'academic', 'cyber', 'cartoon', 'festive')
-     * @returns {HTMLCanvasElement} 导出画布
+     * 主题。pattern：背景底纹；frame：图表外框；bar：任务条画法。
+     */
+    themes: {
+        dark: {
+            font: 'sans', background: '#0c0e13', surface: '#13161d', border: 'rgba(255,255,255,0.10)',
+            grid: 'rgba(255,255,255,0.055)', weekend: 'rgba(255,255,255,0.028)', zebra: 'rgba(255,255,255,0.018)',
+            title: '#e9ebf1', text: '#c9cedb', muted: '#8a92a3', accent: '#8f96ff',
+            pattern: 'none', frame: 'card', bar: 'soft', barRadius: 6
+        },
+        light: {
+            font: 'sans', background: '#f3f4f7', surface: '#ffffff', border: 'rgba(15,23,42,0.12)',
+            grid: 'rgba(15,23,42,0.07)', weekend: 'rgba(15,23,42,0.03)', zebra: 'rgba(15,23,42,0.018)',
+            title: '#141824', text: '#2f3747', muted: '#6a7282', accent: '#5457e5',
+            pattern: 'none', frame: 'card', bar: 'soft', barRadius: 6
+        },
+        // 学术：纸面、衬线字体、细线表格，黑白打印也能分辨
+        academic: {
+            font: 'serif', background: '#fdfcf8', surface: '#fdfcf8', border: '#2b2b2b',
+            grid: 'rgba(0,0,0,0.11)', weekend: 'rgba(0,0,0,0.035)', zebra: 'rgba(0,0,0,0)',
+            title: '#111111', text: '#222222', muted: '#5c5c5c', accent: '#8c1c13',
+            pattern: 'paper', frame: 'rules', bar: 'outline', barRadius: 1
+        },
+        // 赛博：纯黑底、点阵、等宽字体、发光的任务条和角标
+        cyber: {
+            font: 'mono', background: '#05070d', surface: 'rgba(8,14,26,0.92)', border: 'rgba(0,229,255,0.55)',
+            grid: 'rgba(0,229,255,0.10)', weekend: 'rgba(0,229,255,0.035)', zebra: 'rgba(0,229,255,0.02)',
+            title: '#5ffbf1', text: '#b8f3ff', muted: '#5f9fb3', accent: '#ff3df2',
+            pattern: 'circuit', frame: 'brackets', bar: 'glow', barRadius: 2
+        },
+        // 卡通：暖色波点、粗描边、带错位投影的圆角任务条
+        cartoon: {
+            font: 'round', background: '#fff6dc', surface: '#fffdf5', border: '#2d2a26',
+            grid: 'rgba(45,42,38,0.10)', weekend: 'rgba(255,170,60,0.12)', zebra: 'rgba(0,0,0,0)',
+            title: '#2d2a26', text: '#3a352f', muted: '#7a6f61', accent: '#ff6b6b',
+            pattern: 'dots', frame: 'comic', bar: 'comic', barRadius: 9
+        },
+        // 喜庆：暖红纸面、楷体、金色双线边框与角花
+        festive: {
+            font: 'kai', background: '#b3211b', surface: '#fff8ec', border: '#c9982e',
+            grid: 'rgba(160,40,30,0.13)', weekend: 'rgba(201,152,46,0.12)', zebra: 'rgba(0,0,0,0)',
+            title: '#9b1c16', text: '#5a1a14', muted: '#9a6a4a', accent: '#c9982e',
+            pattern: 'clouds', frame: 'double', bar: 'gold', barRadius: 5
+        }
+    },
+
+    /**
+     * 创建导出画布
+     * @param {Object} project - { name, tasks }
+     * @param {string} size - 'a4-landscape' | 'a4-portrait' | 'mobile'
+     * @param {string} version - 'simple' | 'detailed'（详细版在图后列出备注）
+     * @param {string} style - 主题名
+     * @returns {HTMLCanvasElement} 画布；canvas.omittedTasks 为因画布上限未绘制的任务数，canvas.exportScale 为像素倍数
      */
     async createCanvas(project, size, version, style = 'dark') {
-        // 样式配置
-        const styleConfigs = {
-            dark: {
-                background: '#0f0f23',
-                titleColor: '#f1f5f9',
-                textColor: '#94a3b8',
-                gridColor: '#334155',
-                dashGridColor: '#475569',
-                headerBg: '#1a1a2e',
-                barBg: '#1e293b',
-                font: 'Inter, sans-serif'
-            },
-            light: {
-                background: '#ffffff',
-                titleColor: '#1e293b',
-                textColor: '#64748b',
-                gridColor: '#cbd5e1',
-                dashGridColor: '#94a3b8',
-                headerBg: '#f8fafc',
-                barBg: '#f1f5f9',
-                font: 'Inter, sans-serif'
-            },
-            academic: {
-                background: '#fefefe',
-                titleColor: '#1a202c',
-                textColor: '#4a5568',
-                gridColor: '#e2e8f0',
-                dashGridColor: '#a0aec0',
-                headerBg: '#edf2f7',
-                barBg: '#f7fafc',
-                font: 'Georgia, serif',
-                pattern: 'grid'
-            },
-            cyber: {
-                background: '#000000',
-                titleColor: '#00ff9f',
-                textColor: '#00d9ff',
-                gridColor: '#0a4d4d',
-                dashGridColor: '#00ff9f',
-                headerBg: '#0d1b2a',
-                barBg: '#1a1a2a',
-                font: 'Courier New, monospace',
-                glow: true,
-                pattern: 'circuit'
-            },
-            cartoon: {
-                background: '#fff9e6',
-                titleColor: '#ff6b6b',
-                textColor: '#4a4a4a',
-                gridColor: '#ffe0b2',
-                dashGridColor: '#ff9800',
-                headerBg: '#fff3cd',
-                barBg: '#fffaeb',
-                font: 'Comic Sans MS, cursive',
-                roundedCorners: 12,
-                pattern: 'dots'
-            },
-            festive: {
-                background: '#fff5f5',
-                titleColor: '#dc2626',
-                textColor: '#991b1b',
-                gridColor: '#fecaca',
-                dashGridColor: '#f87171',
-                headerBg: '#fee2e2',
-                barBg: '#fef2f2',
-                font: 'KaiTi, serif',
-                pattern: 'lantern'
-            }
-        };
-
-        const styleConfig = styleConfigs[style] || styleConfigs.dark;
-
-        // 定义尺寸配置
-        const sizeConfigs = {
-            'a4-landscape': { width: 1123, height: 794 },
-            'a4-portrait': { width: 794, height: 1123 },
-            'mobile': { width: 375, height: 667 }
-        };
-
-        const config = sizeConfigs[size] || sizeConfigs['a4-landscape'];
+        const page = this.sizes[size] || this.sizes['a4-landscape'];
+        const theme = this.themes[style] || this.themes.dark;
+        const font = this.fonts[theme.font];
+        const compact = page.width < 500;
         const canvas = document.createElement('canvas');
-        canvas.width = config.width;
-        canvas.height = config.height;
-
         const ctx = canvas.getContext('2d');
 
-        // 布局配置
-        const margins = { top: 20, bottom: 20, left: 20, right: 20 };
-        const headerHeight = 60;
-        const combinedHeaderHeight = 45; // 合并后的表头+时间轴高度
-        const rowHeight = version === 'detailed' ? 35 : 30;
-        const notesMaxWidth = canvas.width - (margins.left + 10) - margins.right - 30;
+        // 日期无法解析的任务不参与绘制，否则整张图的时间范围都会失效
+        const allTasks = (project.tasks || []).map(task => ({
+            task, start: this.parseDay(task.startDate), end: this.parseDay(task.endDate)
+        })).filter(item => item.start !== null && item.end !== null && item.start <= item.end);
 
-        // 任务较多或备注较长时加高画布，避免超出页面的任务和备注被截掉。
-        // 高度按下方绘制使用的行高与间距计算；修改画布尺寸会重置绘图状态，因此在绘制前完成。
-        const tasks = project.tasks || [];
-        if (tasks.length > 0) {
-            let contentBottom = margins.top + headerHeight + combinedHeaderHeight + 5 + tasks.length * rowHeight + 20;
-            const tasksWithNotes = version === 'detailed' ? tasks.filter(t => t.notes && t.notes.trim()) : [];
-            if (tasksWithNotes.length > 0) {
-                ctx.font = `11px ${styleConfig.font}`;
-                contentBottom += 45 + tasksWithNotes.reduce((sum, task) =>
-                    sum + 28 + this.wrapText(ctx, task.notes, notesMaxWidth).length * 16, 0);
+        const pad = compact ? 16 : 30;
+        const headerH = compact ? 76 : 70;
+        const scaleH = 44;
+        const rowH = compact ? 30 : 32;
+        const frameInset = theme.frame === 'double' ? 22 : 0;
+
+        // ----- 先量出全部内容的高度，再确定画布尺寸和像素倍数 -----
+        const notesWidth = page.width - 2 * (pad + frameInset) - 34;
+        ctx.font = `12px ${font}`;
+        const measureNotes = items => (version === 'detailed' ? items : [])
+            .filter(item => item.task.notes && item.task.notes.trim())
+            .map(item => ({ ...item, lines: this.wrapText(ctx, item.task.notes.trim(), notesWidth) }));
+        const heightFor = (rowCount, notes) => {
+            const notesH = notes.length === 0 ? 0 : 54 + notes.reduce((sum, note) => sum + 30 + note.lines.length * 18, 0);
+            return pad + frameInset + headerH + scaleH + Math.max(rowCount, 1) * rowH + notesH + pad + frameInset + 14;
+        };
+
+        let items = allTasks;
+        let notes = measureNotes(items);
+        let height = Math.max(page.height, Math.ceil(heightFor(items.length, notes)));
+        let plan = this.planCanvas(page.width, height);
+        if (!plan) {
+            // 一倍像素也放不下：减少任务直到能放下
+            while (items.length > 1 && !plan) {
+                items = items.slice(0, Math.max(1, Math.floor(items.length * 0.9)));
+                notes = measureNotes(items);
+                height = Math.max(page.height, Math.ceil(heightFor(items.length, notes)));
+                plan = this.planCanvas(page.width, height);
             }
-            canvas.height = Math.max(config.height, Math.ceil(contentBottom + margins.bottom));
+            plan = plan || { scale: 1 };
         }
 
-        // 背景
-        ctx.fillStyle = styleConfig.background;
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        canvas.width = Math.round(page.width * plan.scale);
+        canvas.height = Math.round(height * plan.scale);
+        canvas.exportScale = plan.scale;
+        // 因画布上限未绘制的任务数；日期无效而跳过的任务不计入
+        canvas.omittedTasks = allTasks.length - items.length;
+        ctx.scale(plan.scale, plan.scale);
+        ctx.textBaseline = 'alphabetic';
 
-        // 标题
-        ctx.fillStyle = styleConfig.titleColor;
-        ctx.font = `bold 24px ${styleConfig.font}`;
-        ctx.fillText(project.name, margins.left + 10, margins.top + 30);
+        const W = page.width;
+        const H = height;
 
-        // 日期
-        ctx.fillStyle = styleConfig.textColor;
-        ctx.font = `14px ${styleConfig.font}`;
-        ctx.fillText(`导出时间: ${new Date().toLocaleString('zh-CN')}`, margins.left + 10, margins.top + 55);
+        // ----- 背景、底纹与外框 -----
+        ctx.fillStyle = theme.background;
+        ctx.fillRect(0, 0, W, H);
+        this.drawPattern(ctx, theme, W, H);
+        this.drawFrame(ctx, theme, W, H, frameInset);
 
-        // 任务数据
-        if (tasks.length === 0) {
-            ctx.fillStyle = styleConfig.textColor;
-            ctx.fillText('暂无任务', margins.left + 10, margins.top + headerHeight + 50);
+        const left = pad + frameInset;
+        const right = W - pad - frameInset;
+        let y = pad + frameInset;
+
+        // ----- 标题与摘要 -----
+        ctx.fillStyle = theme.title;
+        ctx.font = `700 ${compact ? 19 : 24}px ${font}`;
+        ctx.fillText(this.fitText(ctx, String(project.name || ''), right - left), left, y + (compact ? 22 : 26));
+
+        const now = new Date();
+        const stamp = `${now.getFullYear()}/${now.getMonth() + 1}/${now.getDate()} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+        ctx.fillStyle = theme.muted;
+        ctx.font = `12px ${font}`;
+        if (items.length === 0) {
+            ctx.fillText(`导出于 ${stamp}`, left, y + (compact ? 44 : 48));
+            ctx.fillStyle = theme.text;
+            ctx.font = `14px ${font}`;
+            ctx.fillText('暂无任务', left, y + headerH + 40);
             return canvas;
         }
 
-        // 计算时间范围（精确匹配任务时间）
-        const allDates = tasks.flatMap(t => [new Date(t.startDate), new Date(t.endDate)]);
-        const minDate = new Date(Math.min(...allDates));
-        const maxDate = new Date(Math.max(...allDates));
-
-        // 设置时间为当天的开始和结束
-        minDate.setHours(0, 0, 0, 0);
-        maxDate.setHours(23, 59, 59, 999);
-
-        const adjustedTotalDays = Math.ceil((maxDate - minDate) / (1000 * 60 * 60 * 24)) + 1;
-
-        // 计算布局位置
-        const leftPadding = margins.left + 10;
-
-        // 计算最长任务名称的宽度（自适应）
-        ctx.font = `13px ${styleConfig.font}`;
-        let maxTaskNameWidth = 60;
-        tasks.forEach(task => {
-            const nameWidth = ctx.measureText(task.name).width;
-            maxTaskNameWidth = Math.max(maxTaskNameWidth, nameWidth + 30);
-        });
-        const taskNameWidth = Math.min(maxTaskNameWidth, 200);
-
-        const barStartX = leftPadding + taskNameWidth + 20;
-        const barMaxWidth = canvas.width - barStartX - margins.right - 10;
-
-        let currentY = margins.top + headerHeight;
-
-        // ===== 绘制合并的表头和时间轴（同一行） =====
-        const tableHeaderY = currentY;
-        const headerWidth = canvas.width - margins.left - margins.right - 20;
-
-        // 表头背景
-        ctx.fillStyle = styleConfig.headerBg;
-        ctx.fillRect(leftPadding, tableHeaderY, headerWidth, combinedHeaderHeight);
-
-        // 绘制任务名称区域的右侧边框
-        ctx.strokeStyle = styleConfig.gridColor;
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(leftPadding + taskNameWidth, tableHeaderY);
-        ctx.lineTo(leftPadding + taskNameWidth, tableHeaderY + combinedHeaderHeight);
-        ctx.stroke();
-
-        // 绘制斜线分隔（从左上到右下）
-        ctx.beginPath();
-        ctx.moveTo(leftPadding, tableHeaderY);
-        ctx.lineTo(leftPadding + taskNameWidth, tableHeaderY + combinedHeaderHeight);
-        ctx.stroke();
-
-        // 绘制"任务"和"日期"文字
-        ctx.fillStyle = styleConfig.titleColor;
-        ctx.font = `bold 12px ${styleConfig.font}`;
-        ctx.fillText('任务', leftPadding + 10, tableHeaderY + combinedHeaderHeight - 8);
-        ctx.fillText('日期', leftPadding + taskNameWidth - 40, tableHeaderY + 15);
-
-        // 在同一行绘制时间刻度
-        ctx.fillStyle = styleConfig.textColor;
-        ctx.font = `10px ${styleConfig.font}`;
-
-        // 根据天数决定刻度密度
-        let tickInterval = 1;
-        if (adjustedTotalDays > 90) tickInterval = 7;
-        else if (adjustedTotalDays > 30) tickInterval = 3;
-
-        // 计算每天的像素宽度
-        const dayWidth = barMaxWidth / adjustedTotalDays;
-
-        // 绘制时间刻度（日期居中显示在每天的中心位置）
-        const weekdays = ['日', '一', '二', '三', '四', '五', '六'];
-        for (let i = 0; i < adjustedTotalDays; i += tickInterval) {
-            const tickDate = new Date(minDate);
-            tickDate.setDate(tickDate.getDate() + i);
-            // 日期标签位于该天的中心位置
-            const dayCenterX = barStartX + (i + 0.5) * dayWidth;
-
-            // 日期文字（居中对齐在该天中心，包含星期几）
-            const weekday = weekdays[tickDate.getDay()];
-            const dateStr = `${tickDate.getMonth() + 1}/${tickDate.getDate()}`;
-            const fullDateStr = `${dateStr}\n周${weekday}`;
-
-            // 分两行显示：第一行日期，第二行星期
-            const textWidth = ctx.measureText(dateStr).width;
-            ctx.fillStyle = styleConfig.textColor;
-            ctx.fillText(dateStr, dayCenterX - textWidth / 2, tableHeaderY + 22);
-
-            // 绘制星期（稍小一点的字体）
-            ctx.font = `9px ${styleConfig.font}`;
-            const weekdayStr = `周${weekday}`;
-            const weekdayWidth = ctx.measureText(weekdayStr).width;
-            ctx.fillText(weekdayStr, dayCenterX - weekdayWidth / 2, tableHeaderY + 35);
-            ctx.font = `10px ${styleConfig.font}`; // 恢复原字体大小
+        const minDay = Math.min(...items.map(item => item.start));
+        const maxDay = Math.max(...items.map(item => item.end));
+        const totalDays = maxDay - minDay + 1;
+        const span = `${this.formatDay(minDay)} – ${this.formatDay(maxDay)}`;
+        const count = canvas.omittedTasks > 0 ? `前 ${items.length} 个任务（共 ${items.length + canvas.omittedTasks} 个）` : `${items.length} 个任务`;
+        if (compact) {
+            ctx.fillText(`${count} · ${span}`, left, y + 44);
+            ctx.fillText(`导出于 ${stamp}`, left, y + 62);
+        } else {
+            ctx.fillText(`${count}  ·  ${span}  ·  导出于 ${stamp}`, left, y + 50);
         }
+        y += headerH;
 
-        currentY += combinedHeaderHeight + 5;
+        // ----- 表格布局：左侧任务名，右侧时间线 -----
+        ctx.font = `13px ${font}`;
+        const widestName = Math.max(...items.map(item => ctx.measureText(String(item.task.name)).width));
+        const nameW = Math.round(Math.max(72, Math.min(widestName + 28, (right - left) * (compact ? 0.36 : 0.28))));
+        const tableTop = y;
+        const rowsTop = tableTop + scaleH;
+        const rowsBottom = rowsTop + items.length * rowH;
+        const x0 = left + nameW;
+        const timelineW = right - x0;
+        const dayW = timelineW / totalDays;
+        const dayX = day => x0 + (day - minDay) * dayW;
 
-        // ===== 绘制垂直网格线（双虚线框住每个日期） =====
-        const tasksStartY = currentY;
-        const tasksEndY = tasksStartY + tasks.length * rowHeight;
+        // 表格底板；之后的内容裁剪在底板的圆角之内
+        const tableRadius = theme.frame === 'card' ? 10 : theme.frame === 'comic' ? 14 : 0;
+        this.drawTableSurface(ctx, theme, left, tableTop, right - left, rowsBottom - tableTop);
+        ctx.save();
+        this.roundRect(ctx, left, tableTop, right - left, rowsBottom - tableTop, tableRadius);
+        ctx.clip();
 
-        ctx.setLineDash([4, 4]);
-        ctx.strokeStyle = styleConfig.dashGridColor || styleConfig.gridColor;
-        ctx.lineWidth = 1;
-
-        // 在每天的边界绘制单根虚线（包括首尾）
-        for (let i = 0; i <= adjustedTotalDays; i += tickInterval) {
-            const lineX = barStartX + i * dayWidth;
-            ctx.beginPath();
-            ctx.moveTo(lineX, tableHeaderY + combinedHeaderHeight);
-            ctx.lineTo(lineX, tasksEndY);
-            ctx.stroke();
-        }
-
-        ctx.setLineDash([]);
-
-        // ===== 绘制每个任务 =====
-        tasks.forEach((task, index) => {
-            const y = tasksStartY + index * rowHeight;
-
-            // 任务名称
-            ctx.fillStyle = styleConfig.titleColor;
-            ctx.font = `13px ${styleConfig.font}`;
-            const displayName = task.name.length > 20 ? task.name.substring(0, 20) + '...' : task.name;
-            ctx.fillText(displayName, leftPadding + 10, y + 20);
-
-            // 计算条形位置
-            const taskStart = new Date(task.startDate);
-            const taskEnd = new Date(task.endDate);
-
-            // 使用日期开始时间来精确计算天数差异，避免时间部分导致的偏差
-            const taskStartDay = new Date(taskStart);
-            taskStartDay.setHours(0, 0, 0, 0);
-            const taskEndDay = new Date(taskEnd);
-            taskEndDay.setHours(0, 0, 0, 0);
-            const minDateDay = new Date(minDate);
-            minDateDay.setHours(0, 0, 0, 0);
-
-            const startOffset = Math.round((taskStartDay - minDateDay) / (1000 * 60 * 60 * 24));
-            const duration = Math.round((taskEndDay - taskStartDay) / (1000 * 60 * 60 * 24)) + 1;
-
-            // 任务条从第一天的左边界开始，到最后一天的右边界结束
-            // 添加小边距避免直接接触虚线边界
-            const barPadding = 3;
-            const barX = barStartX + startOffset * dayWidth + barPadding;
-            const barWidth = Math.max(duration * dayWidth - barPadding * 2, 20);
-
-            // 绘制条形背景
-            ctx.fillStyle = task.color || '#6366f1';
-            ctx.beginPath();
-            ctx.roundRect(barX, y + 5, barWidth, 20, 4);
-            ctx.fill();
-
-            // 绘制进度
-            if (task.progress > 0) {
-                ctx.fillStyle = 'rgba(255, 255, 255, 0.3)';
-                ctx.beginPath();
-                ctx.roundRect(barX, y + 5, barWidth * (task.progress / 100), 20, 4);
-                ctx.fill();
+        // 隔行底色与周末底纹
+        items.forEach((item, index) => {
+            if (index % 2 === 1 && theme.zebra !== 'rgba(0,0,0,0)') {
+                ctx.fillStyle = theme.zebra;
+                ctx.fillRect(left, rowsTop + index * rowH, right - left, rowH);
             }
         });
+        if (dayW >= 5) {
+            ctx.fillStyle = theme.weekend;
+            for (let day = minDay; day <= maxDay; day++) {
+                const weekday = this.dayToDate(day).getDay();
+                if (weekday === 0 || weekday === 6) ctx.fillRect(dayX(day), rowsTop, dayW, rowsBottom - rowsTop);
+            }
+        }
 
-        currentY = tasksStartY + tasks.length * rowHeight + 20;
+        // ----- 时间刻度：按每天的像素宽度选择日、周或月 -----
+        const ticks = this.planTicks(minDay, maxDay, dayW);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(x0, tableTop, timelineW, rowsBottom - tableTop);
+        ctx.clip();
+        ctx.textAlign = 'left';
+        ctx.fillStyle = theme.text;
+        ctx.font = `600 11.5px ${font}`;
+        for (const group of ticks.groups) {
+            const gx = Math.max(dayX(group.day), x0);
+            const next = dayX(group.endDay + 1);
+            if (next - gx >= ctx.measureText(group.label).width + 12) ctx.fillText(group.label, gx + 6, tableTop + 16);
+        }
+        ctx.strokeStyle = theme.grid;
+        ctx.lineWidth = 1;
+        for (const group of ticks.groups.slice(1)) {
+            this.line(ctx, dayX(group.day), tableTop + 4, dayX(group.day), tableTop + 20);
+        }
+        const today = this.parseDay(new Date());
+        const todayInRange = today >= minDay && today <= maxDay;
+        // 今日标记上的文字颜色：亮色标记配深色字
+        const onAccent = theme.frame === 'double' || theme.bar === 'glow' ? '#1a1205' : '#ffffff';
+        ctx.font = `${ticks.mode === 'day' && dayW < 21 ? 10 : 11}px ${font}`;
+        ctx.textAlign = 'center';
+        for (const tick of ticks.ticks) {
+            const tx = dayX(tick.day);
+            ctx.strokeStyle = theme.grid;
+            this.line(ctx, tx, tableTop + scaleH - 20, tx, rowsBottom);
+            if (!tick.label) continue;
+            const cx = tx + tick.span * dayW / 2;
+            const isToday = today >= tick.day && today < tick.day + tick.span;
+            if (isToday) {
+                // 今天所在的刻度衬一个强调色底，三种刻度写法一致
+                const pillW = Math.max(ctx.measureText(tick.label).width + 8, 16);
+                ctx.fillStyle = theme.accent;
+                this.roundRect(ctx, cx - pillW / 2, tableTop + scaleH - 20, pillW, 16, 8);
+                ctx.fill();
+            }
+            ctx.fillStyle = isToday ? onAccent : tick.weekend ? theme.muted : theme.text;
+            ctx.fillText(tick.label, cx, tableTop + scaleH - 8);
+        }
+        ctx.restore();
+        ctx.textAlign = 'left';
 
-        // ===== 详细版：在底部绘制备注区域 =====
-        if (version === 'detailed') {
-            const tasksWithNotes = tasks.filter(t => t.notes && t.notes.trim());
+        // 表头与行分隔线
+        ctx.strokeStyle = theme.frame === 'rules' ? theme.border : theme.grid;
+        ctx.lineWidth = theme.frame === 'rules' ? 1.2 : 1;
+        this.line(ctx, left, rowsTop, right, rowsTop);
+        ctx.strokeStyle = theme.grid;
+        ctx.lineWidth = 1;
+        items.forEach((item, index) => {
+            if (index > 0) this.line(ctx, left, rowsTop + index * rowH, right, rowsTop + index * rowH);
+        });
+        this.line(ctx, x0, tableTop, x0, rowsBottom);
 
-            if (tasksWithNotes.length > 0) {
-                currentY += 20;
+        ctx.fillStyle = theme.muted;
+        ctx.font = `600 11.5px ${font}`;
+        ctx.fillText('任务', left + 12, tableTop + scaleH - 8);
 
-                // 备注标题
-                ctx.fillStyle = styleConfig.titleColor;
-                ctx.font = `bold 16px ${styleConfig.font}`;
-                ctx.fillText('任务备注', leftPadding, currentY);
+        // ----- 任务行 -----
+        items.forEach((item, index) => {
+            const top = rowsTop + index * rowH;
+            ctx.fillStyle = theme.text;
+            ctx.font = `13px ${font}`;
+            ctx.fillText(this.fitText(ctx, String(item.task.name), nameW - 22), left + 12, top + rowH / 2 + 4.5);
 
-                currentY += 25;
+            const barH = compact ? 14 : 16;
+            const gap = Math.min(1.5, dayW * 0.15);
+            const bx = dayX(item.start) + gap;
+            const bw = Math.max((item.end - item.start + 1) * dayW - 2 * gap, 4);
+            this.drawBar(ctx, theme, bx, top + (rowH - barH) / 2, bw, barH, this.safeColor(item.task.color));
+        });
 
-                // 绘制每个任务的备注
-                tasksWithNotes.forEach((task) => {
-                    // 任务序号和名称
-                    ctx.fillStyle = task.color || '#6366f1';
-                    ctx.font = `bold 12px ${styleConfig.font}`;
-                    const taskIndex = tasks.indexOf(task) + 1;
-                    ctx.fillText(`${taskIndex}. ${task.name}`, leftPadding + 10, currentY);
+        // 今日线：虚线标出确切位置，顶端加一个小三角与刻度上的色底呼应
+        if (todayInRange) {
+            const tx = dayX(today) + dayW / 2;
+            ctx.save();
+            ctx.strokeStyle = theme.accent;
+            ctx.fillStyle = theme.accent;
+            ctx.lineWidth = 1.5;
+            ctx.setLineDash([4, 3]);
+            this.line(ctx, tx, rowsTop, tx, rowsBottom);
+            ctx.setLineDash([]);
+            ctx.beginPath();
+            ctx.moveTo(tx - 4.5, rowsTop);
+            ctx.lineTo(tx + 4.5, rowsTop);
+            ctx.lineTo(tx, rowsTop + 6);
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+        }
+        ctx.restore(); // 结束表格裁剪
+        this.drawTableBorder(ctx, theme, left, tableTop, right - left, rowsBottom - tableTop);
 
-                    currentY += 18;
+        // ----- 详细版：备注 -----
+        if (notes.length > 0) {
+            let ny = rowsBottom + 38;
+            ctx.fillStyle = theme.title;
+            ctx.font = `700 15px ${font}`;
+            ctx.fillText('任务备注', left, ny);
+            ctx.strokeStyle = theme.frame === 'rules' ? theme.border : theme.grid;
+            this.line(ctx, left, ny + 9, right, ny + 9);
+            ny += 16;
 
-                    // 备注内容（自动换行）
-                    ctx.fillStyle = styleConfig.textColor;
-                    ctx.font = `11px ${styleConfig.font}`;
-                    for (const line of this.wrapText(ctx, task.notes, notesMaxWidth)) {
-                        ctx.fillText(line, leftPadding + 20, currentY);
-                        currentY += 16;
-                    }
-
-                    currentY += 10;
-                });
+            for (const note of notes) {
+                ny += 20;
+                ctx.fillStyle = this.safeColor(note.task.color);
+                this.roundRect(ctx, left + 2, ny - 9, 9, 9, 2.5);
+                ctx.fill();
+                ctx.fillStyle = theme.text;
+                ctx.font = `600 13px ${font}`;
+                ctx.fillText(this.fitText(ctx, String(note.task.name), right - left - 22), left + 18, ny);
+                ctx.fillStyle = theme.muted;
+                ctx.font = `12px ${font}`;
+                for (const line of note.lines) {
+                    ny += 18;
+                    ctx.fillText(line, left + 18, ny);
+                }
+                ny += 10;
             }
         }
 
         return canvas;
+    },
+
+    // ==========================================
+    // 布局计算（不依赖 DOM，可单独测试）
+    // ==========================================
+
+    /**
+     * 在画布上限内选择最大的像素倍数；一倍也放不下时返回 null
+     */
+    planCanvas(width, height) {
+        for (const scale of [2, 1.5, 1]) {
+            const w = width * scale;
+            const h = height * scale;
+            if (w <= this.MAX_SIDE && h <= this.MAX_SIDE && w * h <= this.MAX_AREA) return { scale };
+        }
+        return null;
+    },
+
+    /**
+     * 选择刻度密度：每天够宽时逐日标注，其次每周一，再次每月；上方按年月或年份分组。
+     * @returns {{ ticks: Array<{day, span, label, weekend}>, groups: Array<{day, endDay, label}> }}
+     */
+    planTicks(minDay, maxDay, dayW) {
+        const ticks = [];
+        const groups = [];
+        const mode = dayW >= 17 ? 'day' : dayW * 7 >= 34 ? 'week' : 'month';
+        const groupLabel = date => mode === 'month' ? `${date.getFullYear()}年` : `${date.getFullYear()}年${date.getMonth() + 1}月`;
+
+        for (let day = minDay; day <= maxDay; day++) {
+            const date = this.dayToDate(day);
+            const label = groupLabel(date);
+            const last = groups[groups.length - 1];
+            if (last && last.label === label) last.endDay = day;
+            else groups.push({ day, endDay: day, label });
+
+            if (mode === 'day') {
+                ticks.push({ day, span: 1, label: String(date.getDate()), weekend: date.getDay() === 0 || date.getDay() === 6 });
+            } else if (mode === 'week' && (date.getDay() === 1 || day === minDay)) {
+                // 第一格可能不足一周：太窄时只画线不标日期
+                const span = day === minDay ? ((8 - date.getDay()) % 7 || 7) : 7;
+                ticks.push({ day, span: Math.min(span, maxDay - day + 1), label: span * dayW >= 30 ? `${date.getMonth() + 1}/${date.getDate()}` : '', weekend: false });
+            } else if (mode === 'month' && (date.getDate() === 1 || day === minDay)) {
+                const monthEnd = this.parseDay(new Date(date.getFullYear(), date.getMonth() + 1, 0));
+                const span = Math.min(monthEnd, maxDay) - day + 1;
+                ticks.push({ day, span, label: span * dayW >= 24 ? `${date.getMonth() + 1}月` : '', weekend: false });
+            }
+        }
+        return { ticks, groups, mode };
     },
 
     /**
@@ -373,6 +407,312 @@ const EnhancedExport = {
             lines.push(line);
         }
         return lines;
+    },
+
+    /**
+     * 按实际像素宽度截断并加省略号（中英文字符宽度不同，不能按字数截断）
+     */
+    fitText(ctx, text, maxWidth) {
+        if (ctx.measureText(text).width <= maxWidth) return text;
+        const chars = [...text];
+        let low = 0;
+        let high = chars.length;
+        while (low < high) {
+            const mid = Math.ceil((low + high) / 2);
+            if (ctx.measureText(chars.slice(0, mid).join('') + '…').width <= maxWidth) low = mid;
+            else high = mid - 1;
+        }
+        return chars.slice(0, low).join('') + '…';
+    },
+
+    // 日期转为本地日历日序号；无法解析时返回 null。仅含日期的字符串按本地日期解析。
+    parseDay(value) {
+        let date = value;
+        if (!(value instanceof Date)) {
+            const match = typeof value === 'string' && /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+            date = match ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])) : new Date(value);
+        }
+        if (!Number.isFinite(date.getTime())) return null;
+        return Math.round(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86400000);
+    },
+
+    dayToDate(day) {
+        const utc = new Date(day * 86400000);
+        return new Date(utc.getUTCFullYear(), utc.getUTCMonth(), utc.getUTCDate());
+    },
+
+    formatDay(day) {
+        const date = this.dayToDate(day);
+        return `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()}`;
+    },
+
+    safeColor(color) {
+        return /^#[0-9a-f]{6}$/i.test(color) ? color : '#6366f1';
+    },
+
+    // ==========================================
+    // 绘制
+    // ==========================================
+
+    line(ctx, x1, y1, x2, y2) {
+        ctx.beginPath();
+        // 对齐到像素中心，1px 的线才不会发虚
+        const snap = value => Math.round(value) + 0.5;
+        if (x1 === x2) {
+            ctx.moveTo(snap(x1), y1);
+            ctx.lineTo(snap(x2), y2);
+        } else {
+            ctx.moveTo(x1, snap(y1));
+            ctx.lineTo(x2, snap(y2));
+        }
+        ctx.stroke();
+    },
+
+    roundRect(ctx, x, y, width, height, radius) {
+        const r = Math.max(0, Math.min(radius, width / 2, height / 2));
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.arcTo(x + width, y, x + width, y + height, r);
+        ctx.arcTo(x + width, y + height, x, y + height, r);
+        ctx.arcTo(x, y + height, x, y, r);
+        ctx.arcTo(x, y, x + width, y, r);
+        ctx.closePath();
+    },
+
+    // 背景底纹
+    drawPattern(ctx, theme, W, H) {
+        ctx.save();
+        if (theme.pattern === 'paper') {
+            // 坐标纸：极细的方格
+            ctx.strokeStyle = 'rgba(0,0,0,0.035)';
+            ctx.lineWidth = 1;
+            for (let x = 0; x <= W; x += 16) this.line(ctx, x, 0, x, H);
+            for (let y = 0; y <= H; y += 16) this.line(ctx, 0, y, W, y);
+        } else if (theme.pattern === 'circuit') {
+            // 点阵，加一层自上而下的冷色光
+            const glow = ctx.createLinearGradient(0, 0, 0, H);
+            glow.addColorStop(0, 'rgba(0,229,255,0.10)');
+            glow.addColorStop(0.35, 'rgba(0,229,255,0)');
+            glow.addColorStop(1, 'rgba(255,61,242,0.07)');
+            ctx.fillStyle = glow;
+            ctx.fillRect(0, 0, W, H);
+            ctx.fillStyle = 'rgba(0,229,255,0.16)';
+            for (let y = 12; y < H; y += 22) {
+                for (let x = 12; x < W; x += 22) ctx.fillRect(x, y, 1.2, 1.2);
+            }
+        } else if (theme.pattern === 'dots') {
+            // 错位排列的波点
+            ctx.fillStyle = 'rgba(255,170,60,0.17)';
+            let row = 0;
+            for (let y = 14; y < H; y += 26, row++) {
+                for (let x = row % 2 ? 27 : 14; x < W; x += 26) {
+                    ctx.beginPath();
+                    ctx.arc(x, y, 3, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            }
+        } else if (theme.pattern === 'clouds') {
+            // 红底上的暗纹：同心圆弧组成的祥云纹
+            ctx.strokeStyle = 'rgba(255,214,128,0.10)';
+            ctx.lineWidth = 1.2;
+            let row = 0;
+            for (let y = 0; y < H + 30; y += 30, row++) {
+                for (let x = row % 2 ? 30 : 0; x < W + 60; x += 60) {
+                    for (const r of [10, 18, 26]) {
+                        ctx.beginPath();
+                        ctx.arc(x, y, r, Math.PI, 0);
+                        ctx.stroke();
+                    }
+                }
+            }
+        }
+        ctx.restore();
+    },
+
+    // 整页外框
+    drawFrame(ctx, theme, W, H, inset) {
+        ctx.save();
+        if (theme.frame === 'double') {
+            // 纸面 + 金色双线 + 四角回纹
+            const m = 12;
+            ctx.fillStyle = theme.surface;
+            this.roundRect(ctx, m, m, W - 2 * m, H - 2 * m, 6);
+            ctx.fill();
+            ctx.strokeStyle = theme.border;
+            ctx.lineWidth = 2;
+            this.roundRect(ctx, m + 5, m + 5, W - 2 * m - 10, H - 2 * m - 10, 3);
+            ctx.stroke();
+            ctx.lineWidth = 0.8;
+            this.roundRect(ctx, m + 10, m + 10, W - 2 * m - 20, H - 2 * m - 20, 2);
+            ctx.stroke();
+            ctx.lineWidth = 1.6;
+            const corner = (cx, cy, dx, dy) => {
+                ctx.beginPath();
+                ctx.moveTo(cx + dx * 26, cy);
+                ctx.lineTo(cx, cy);
+                ctx.lineTo(cx, cy + dy * 26);
+                ctx.moveTo(cx + dx * 17, cy + dy * 6);
+                ctx.lineTo(cx + dx * 6, cy + dy * 6);
+                ctx.lineTo(cx + dx * 6, cy + dy * 17);
+                ctx.lineTo(cx + dx * 12, cy + dy * 17);
+                ctx.lineTo(cx + dx * 12, cy + dy * 11);
+                ctx.stroke();
+            };
+            const o = m + 16;
+            corner(o, o, 1, 1);
+            corner(W - o, o, -1, 1);
+            corner(o, H - o, 1, -1);
+            corner(W - o, H - o, -1, -1);
+        } else if (theme.frame === 'brackets') {
+            // 四角的 L 形角标
+            ctx.strokeStyle = theme.border;
+            ctx.lineWidth = 1.5;
+            ctx.shadowColor = theme.border;
+            ctx.shadowBlur = 8;
+            const m = 10;
+            const len = 26;
+            for (const [cx, cy, dx, dy] of [[m, m, 1, 1], [W - m, m, -1, 1], [m, H - m, 1, -1], [W - m, H - m, -1, -1]]) {
+                ctx.beginPath();
+                ctx.moveTo(cx + dx * len, cy);
+                ctx.lineTo(cx, cy);
+                ctx.lineTo(cx, cy + dy * len);
+                ctx.stroke();
+            }
+        }
+        ctx.restore();
+    },
+
+    // 表格区域的底板
+    drawTableSurface(ctx, theme, x, y, width, height) {
+        ctx.save();
+        if (theme.frame === 'card') {
+            ctx.fillStyle = theme.surface;
+            this.roundRect(ctx, x, y, width, height, 10);
+            ctx.fill();
+        } else if (theme.frame === 'rules') {
+            // 三线表：上下粗线，无竖框
+            ctx.strokeStyle = theme.border;
+            ctx.lineWidth = 2;
+            this.line(ctx, x, y, x + width, y);
+            this.line(ctx, x, y + height, x + width, y + height);
+        } else if (theme.frame === 'brackets') {
+            ctx.fillStyle = theme.surface;
+            ctx.fillRect(x, y, width, height);
+            ctx.strokeStyle = theme.border;
+            ctx.lineWidth = 1;
+            ctx.shadowColor = theme.border;
+            ctx.shadowBlur = 10;
+            ctx.strokeRect(x + 0.5, y + 0.5, width - 1, height - 1);
+        } else if (theme.frame === 'comic') {
+            // 粗描边 + 向右下错位的实心投影
+            ctx.fillStyle = theme.border;
+            this.roundRect(ctx, x + 4, y + 5, width, height, 14);
+            ctx.fill();
+            ctx.fillStyle = theme.surface;
+            this.roundRect(ctx, x, y, width, height, 14);
+            ctx.fill();
+        }
+        ctx.restore();
+    },
+
+    // 表格边框：画在内容之上，盖住圆角处的网格线头
+    drawTableBorder(ctx, theme, x, y, width, height) {
+        ctx.save();
+        ctx.strokeStyle = theme.border;
+        if (theme.frame === 'card') {
+            ctx.lineWidth = 1;
+            this.roundRect(ctx, x + 0.5, y + 0.5, width - 1, height - 1, 10);
+            ctx.stroke();
+        } else if (theme.frame === 'comic') {
+            ctx.lineWidth = 2.5;
+            this.roundRect(ctx, x, y, width, height, 14);
+            ctx.stroke();
+        } else if (theme.frame === 'double') {
+            ctx.lineWidth = 1.2;
+            ctx.strokeRect(x + 0.5, y + 0.5, width - 1, height - 1);
+        }
+        ctx.restore();
+    },
+
+    // 任务条
+    drawBar(ctx, theme, x, y, width, height, color) {
+        const radius = theme.barRadius;
+        ctx.save();
+        if (theme.bar === 'glow') {
+            // 半透明填充 + 发光描边
+            ctx.shadowColor = color;
+            ctx.shadowBlur = 10;
+            ctx.fillStyle = color;
+            ctx.globalAlpha = 0.35;
+            this.roundRect(ctx, x, y, width, height, radius);
+            ctx.fill();
+            ctx.globalAlpha = 1;
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 1.5;
+            this.roundRect(ctx, x + 0.5, y + 0.5, Math.max(width - 1, 1), height - 1, radius);
+            ctx.stroke();
+        } else if (theme.bar === 'comic') {
+            ctx.fillStyle = theme.border;
+            this.roundRect(ctx, x + 2, y + 2.5, width, height, radius);
+            ctx.fill();
+            ctx.fillStyle = color;
+            this.roundRect(ctx, x, y, width, height, radius);
+            ctx.fill();
+            // 顶部一道高光
+            if (width > 14) {
+                ctx.fillStyle = 'rgba(255,255,255,0.4)';
+                this.roundRect(ctx, x + 5, y + 3, width - 10, 3, 1.5);
+                ctx.fill();
+            }
+            ctx.strokeStyle = theme.border;
+            ctx.lineWidth = 2;
+            this.roundRect(ctx, x, y, width, height, radius);
+            ctx.stroke();
+        } else if (theme.bar === 'outline') {
+            // 斜线纹理 + 深色细边：黑白打印时靠纹理也能看清范围
+            ctx.fillStyle = color;
+            this.roundRect(ctx, x, y, width, height, radius);
+            ctx.fill();
+            ctx.save();
+            this.roundRect(ctx, x, y, width, height, radius);
+            ctx.clip();
+            ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+            ctx.lineWidth = 1;
+            for (let offset = -height; offset < width; offset += 5) {
+                ctx.beginPath();
+                ctx.moveTo(x + offset, y + height);
+                ctx.lineTo(x + offset + height, y);
+                ctx.stroke();
+            }
+            ctx.restore();
+            ctx.strokeStyle = 'rgba(0,0,0,0.75)';
+            ctx.lineWidth = 0.9;
+            this.roundRect(ctx, x + 0.45, y + 0.45, Math.max(width - 0.9, 1), height - 0.9, radius);
+            ctx.stroke();
+        } else {
+            // soft / gold：自上而下的微渐变和一条顶部内高光
+            ctx.shadowColor = 'rgba(0,0,0,0.22)';
+            ctx.shadowBlur = 3;
+            ctx.shadowOffsetY = 1;
+            ctx.fillStyle = color;
+            this.roundRect(ctx, x, y, width, height, radius);
+            ctx.fill();
+            ctx.shadowColor = 'transparent';
+            const shade = ctx.createLinearGradient(0, y, 0, y + height);
+            shade.addColorStop(0, 'rgba(255,255,255,0.22)');
+            shade.addColorStop(0.55, 'rgba(255,255,255,0)');
+            shade.addColorStop(1, 'rgba(0,0,0,0.12)');
+            ctx.fillStyle = shade;
+            this.roundRect(ctx, x, y, width, height, radius);
+            ctx.fill();
+            if (theme.bar === 'gold') {
+                ctx.strokeStyle = theme.border;
+                ctx.lineWidth = 1.2;
+                this.roundRect(ctx, x + 0.5, y + 0.5, Math.max(width - 1, 1), height - 1, radius);
+                ctx.stroke();
+            }
+        }
+        ctx.restore();
     }
 };
 

@@ -714,7 +714,10 @@ const UI = {
 
         // 导出选项变化时更新预览
         document.querySelectorAll('input[name="exportSize"], input[name="exportVersion"], input[name="exportStyle"]').forEach(radio => {
-            radio.addEventListener('change', () => this.updateExportPreview());
+            radio.addEventListener('change', () => {
+                if (radio.name === 'exportStyle') this.exportStyleChosen = true;
+                this.updateExportPreview();
+            });
         });
         this.elements.exportPreview.addEventListener('click', (e) => {
             if (e.target.closest('canvas')) this.showFullscreenPreview();
@@ -2791,6 +2794,12 @@ const UI = {
         if (!exportData || !exportData.tasks || exportData.tasks.length === 0) {
             this.showToast('没有未完成的任务可导出', 'warning');
             return;
+        }
+        // 没有手动选过样式时，默认样式跟随当前界面的深浅主题
+        if (!this.exportStyleChosen) {
+            const preferred = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+            const radio = document.querySelector(`input[name="exportStyle"][value="${preferred}"]`);
+            if (radio) radio.checked = true;
         }
         this.elements.exportModal.classList.add('active');
         this.updateExportPreview();

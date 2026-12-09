@@ -446,9 +446,45 @@ test('PNG export grows to fit many tasks instead of clipping them', async ({ pag
     const downloadPromise = page.waitForEvent('download');
     await page.locator('#doExport').click();
     const bytes = await readFile(await (await downloadPromise).path());
-    // A4 landscape is 1123 x 794 px; 40 rows of 30 px need more height than one page.
-    expect(bytes.readUInt32BE(16)).toBe(1123);
-    expect(bytes.readUInt32BE(20)).toBeGreaterThan(40 * 30);
+    // A4 landscape is 1123 x 794 px, drawn at 2x; 40 rows of 32 px need more height than one page.
+    expect(bytes.readUInt32BE(16)).toBe(1123 * 2);
+    expect(bytes.readUInt32BE(20)).toBeGreaterThan(40 * 32 * 2);
+});
+
+test('every export style renders, and an oversized export is trimmed with a clear notice', async ({ page }) => {
+    await enter(page); await addProject(page);
+    const [startDate, endDate] = await futureDates(page);
+    const result = await page.evaluate(async ([startDate, endDate]) => {
+        const makeTasks = count => Array.from({ length: count }, (_, index) => ({ id: `t-${index}`,
+            name: `示例任务${index + 1}`, startDate, endDate, color: '#6366f1', notes: index === 0 ? '示例备注' : '', completed: false }));
+        const styles = {};
+        for (const style of Object.keys(EnhancedExport.themes)) {
+            const canvas = await EnhancedExport.createCanvas({ name: '示例项目', tasks: makeTasks(6) }, 'a4-landscape', 'detailed', style);
+            // The corner pixel shows the theme background was painted.
+            const corner = [...canvas.getContext('2d').getImageData(2, 2, 1, 1).data];
+            styles[style] = { width: canvas.width, height: canvas.height, scale: canvas.exportScale, painted: corner[3] === 255 };
+        }
+        const huge = await EnhancedExport.createCanvas({ name: '示例项目', tasks: makeTasks(2000) }, 'a4-landscape', 'simple', 'dark');
+        AppState.getCurrentProject().tasks = makeTasks(2000);
+        AppState.save(); UI.render();
+        return { styles, huge: { width: huge.width, height: huge.height, scale: huge.exportScale, omitted: huge.omittedTasks } };
+    }, [startDate, endDate]);
+
+    expect(Object.keys(result.styles)).toEqual(['dark', 'light', 'academic', 'cyber', 'cartoon', 'festive']);
+    for (const style of Object.values(result.styles)) {
+        expect(style).toEqual({ width: 2246, height: 1588, scale: 2, painted: true });
+    }
+    expect(result.huge.scale).toBe(1);
+    expect(result.huge.width).toBe(1123);
+    expect(result.huge.height).toBeLessThanOrEqual(16000);
+    expect(result.huge.omitted).toBeGreaterThan(1000);
+
+    await page.locator('#exportBtn').click();
+    await expect(page.locator('#exportPreview canvas')).toBeVisible();
+    const downloadPromise = page.waitForEvent('download');
+    await page.locator('#doExport').click();
+    await downloadPromise;
+    await expect(page.locator('.toast').filter({ hasText: '图片只包含前' })).toBeVisible();
 });
 
 test('a local backup file restores a profile, including on a fresh origin, and never includes credentials', async ({ page }) => {
@@ -706,6 +742,26 @@ test('the theme follows the system until toggled, then persists and reaches othe
     await page.locator('#themeToggle').click();
     expect(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe('dark');
     await context.close();
+});
+
+test('the export style starts from the interface theme until one is picked by hand', async ({ page }) => {
+    await enter(page); await addProject(page); await addTask(page, '示例任务');
+    const checkedStyle = () => page.evaluate(() => document.querySelector('input[name="exportStyle"]:checked').value);
+    const current = await page.evaluate(() => document.documentElement.dataset.theme);
+    await page.locator('#exportBtn').click();
+    await expect(page.locator('#exportPreview canvas')).toBeVisible();
+    expect(await checkedStyle()).toBe(current);
+    await page.locator('#cancelExport').click();
+
+    await page.locator('#themeToggle').click();
+    await page.locator('#exportBtn').click();
+    expect(await checkedStyle()).toBe(current === 'dark' ? 'light' : 'dark');
+    // A style picked by hand is kept when the theme changes again.
+    await page.locator('input[name="exportStyle"][value="academic"]').check({ force: true });
+    await page.locator('#cancelExport').click();
+    await page.locator('#themeToggle').click();
+    await page.locator('#exportBtn').click();
+    expect(await checkedStyle()).toBe('academic');
 });
 
 test('confirmation dialogs trap focus, close with Escape, and default to the safe action', async ({ page }) => {
