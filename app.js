@@ -432,6 +432,7 @@ const UI = {
             viewControls: document.querySelectorAll('.btn-view'),
             todayBtn: byId('todayBtn'),
             themeToggle: byId('themeToggle'),
+            themeMenu: byId('themeMenu'),
 
             // 任务模态框
             taskModal: byId('taskModal'),
@@ -669,12 +670,25 @@ const UI = {
             this.renderMainView();
         });
 
-        // 深色 / 浅色
-        this.elements.themeToggle.addEventListener('click', () => this.toggleTheme());
-        window.matchMedia?.('(prefers-color-scheme: light)').addEventListener?.('change', (e) => {
-            // 用户没有手动选择过主题时，跟随系统设置
-            if (!this.storedTheme()) this.applyTheme(e.matches ? 'light' : 'dark');
+        // 界面主题
+        this.elements.themeToggle.addEventListener('click', () => this.toggleThemeMenu());
+        this.elements.themeMenu.addEventListener('click', (e) => {
+            const option = e.target.closest('[data-theme-choice]');
+            if (!option) return;
+            this.setTheme(option.dataset.themeChoice);
+            this.closeThemeMenu(true);
         });
+        this.elements.themeMenu.addEventListener('keydown', (e) => this.handleThemeMenuKeydown(e));
+        document.addEventListener('pointerdown', (e) => {
+            if (this.elements.themeMenu.hidden) return;
+            if (!this.elements.themeMenu.contains(e.target) && !this.elements.themeToggle.contains(e.target)) this.closeThemeMenu();
+        });
+        window.addEventListener('resize', () => this.closeThemeMenu());
+        window.matchMedia?.('(prefers-color-scheme: light)').addEventListener?.('change', () => {
+            // 用户没有手动选择过主题时，跟随系统设置
+            if (!this.storedTheme()) this.applyTheme(GanttTheme.system());
+        });
+        this.updateThemeMenu();
 
         // 提醒设置开关
         this.elements.reminderEnabled.addEventListener('change', () => {
@@ -792,7 +806,9 @@ const UI = {
         if (e.isComposing) return;
 
         if (e.key === 'Escape') {
-            if (this.dialog) {
+            if (!this.elements.themeMenu.hidden) {
+                this.closeThemeMenu(true);
+            } else if (this.dialog) {
                 this.closeDialog(false);
             } else if (document.querySelector('.preview-fullscreen-overlay')) {
                 this.closeFullscreenPreview();
@@ -854,26 +870,71 @@ const UI = {
     // 主题
     // ==========================================
 
+    // 用户选过的主题；没有选过（跟随系统）时为 null
     storedTheme() {
-        try {
-            const theme = localStorage.getItem('gantt_theme');
-            return theme === 'light' || theme === 'dark' ? theme : null;
-        } catch (error) {
-            return null;
-        }
+        return GanttTheme.stored();
     },
 
     applyTheme(theme) {
-        document.documentElement.dataset.theme = theme === 'light' ? 'light' : 'dark';
+        document.documentElement.dataset.theme = GanttTheme.ids.includes(theme) ? theme : GanttTheme.system();
+        this.updateThemeMenu();
     },
 
-    toggleTheme() {
-        const theme = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
-        this.applyTheme(theme);
+    // choice 为主题名，或 'system' 表示跟随系统设置
+    setTheme(choice) {
+        const theme = GanttTheme.ids.includes(choice) ? choice : null;
         try {
-            localStorage.setItem('gantt_theme', theme);
+            if (theme) localStorage.setItem('gantt_theme', theme);
+            else localStorage.removeItem('gantt_theme');
         } catch (error) {
             // 无法保存时仅在本次访问中生效
+        }
+        this.applyTheme(theme || GanttTheme.system());
+    },
+
+    updateThemeMenu() {
+        const choice = this.storedTheme() || 'system';
+        this.elements.themeMenu.querySelectorAll('[data-theme-choice]').forEach(option => {
+            option.setAttribute('aria-checked', String(option.dataset.themeChoice === choice));
+        });
+    },
+
+    toggleThemeMenu() {
+        if (this.elements.themeMenu.hidden) this.openThemeMenu();
+        else this.closeThemeMenu(true);
+    },
+
+    // 菜单在工具栏之外（不继承工具栏的配色），打开时对齐到按钮下方并保持在视口内
+    openThemeMenu() {
+        const { themeMenu, themeToggle } = this.elements;
+        this.updateThemeMenu();
+        themeMenu.hidden = false;
+        const anchor = themeToggle.getBoundingClientRect();
+        const width = themeMenu.offsetWidth;
+        const left = Math.max(8, Math.min(anchor.right - width, window.innerWidth - width - 8));
+        themeMenu.style.left = `${Math.round(left)}px`;
+        themeMenu.style.top = `${Math.round(anchor.bottom + 6)}px`;
+        themeToggle.setAttribute('aria-expanded', 'true');
+        (themeMenu.querySelector('[aria-checked="true"]') || themeMenu.querySelector('[data-theme-choice]')).focus();
+    },
+
+    closeThemeMenu(restoreFocus = false) {
+        const { themeMenu, themeToggle } = this.elements;
+        if (themeMenu.hidden) return;
+        themeMenu.hidden = true;
+        themeToggle.setAttribute('aria-expanded', 'false');
+        if (restoreFocus) themeToggle.focus();
+    },
+
+    handleThemeMenuKeydown(e) {
+        const options = [...this.elements.themeMenu.querySelectorAll('[data-theme-choice]')];
+        const index = options.indexOf(document.activeElement);
+        const move = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: options.length - 1 }[e.key];
+        if (move !== undefined) {
+            e.preventDefault();
+            options[(move + options.length) % options.length].focus();
+        } else if (e.key === 'Tab') {
+            this.closeThemeMenu();
         }
     },
 
@@ -2478,8 +2539,7 @@ const UI = {
     handleStorageChange(event) {
         if (event.storageArea !== localStorage) return;
         if (event.key === 'gantt_theme') {
-            const theme = this.storedTheme();
-            if (theme) this.applyTheme(theme);
+            this.applyTheme(GanttTheme.resolve());
             return;
         }
         if (this.followActiveProfile()) return;
@@ -2795,9 +2855,10 @@ const UI = {
             this.showToast('没有未完成的任务可导出', 'warning');
             return;
         }
-        // 没有手动选过样式时，默认样式跟随当前界面的深浅主题
+        // 没有手动选过样式时，默认样式与当前界面主题同名
         if (!this.exportStyleChosen) {
-            const preferred = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+            const current = document.documentElement.dataset.theme;
+            const preferred = GanttTheme.ids.includes(current) ? current : 'dark';
             const radio = document.querySelector(`input[name="exportStyle"][value="${preferred}"]`);
             if (radio) radio.checked = true;
         }

@@ -1,7 +1,7 @@
 /* ==========================================
    研究生项目管理 - 甘特图样式系统
 
-   1. 设计令牌（深色 / 浅色）
+   1. 设计令牌（深色 / 浅色 / 学术 / 赛博朋克 / 卡通 / 喜庆）
    2. 基础与通用控件
    3. 布局：侧边栏、工具栏
    4. 甘特图
@@ -61,6 +61,13 @@
     --today: #8f96ff;
     --today-soft: rgba(143, 150, 255, 0.1);
     --bar-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+    --bar-radius: 7px;
+    --sticky-shadow: rgba(0, 0, 0, 0.28);
+
+    /* 标志 */
+    --logo-bg: linear-gradient(140deg, #7c83ff, #5457e5);
+    --logo-fg: #ffffff;
+    --logo-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 2px 6px rgba(84, 87, 229, 0.35);
 
     /* 阴影 */
     --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25);
@@ -84,6 +91,8 @@
     /* 字体：系统字体，中文优先使用各平台的黑体 */
     --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB",
         "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC", sans-serif;
+    /* 标题用字体：各主题可以换成衬线、等宽、圆体或楷体，正文始终用黑体以保证小字清晰 */
+    --font-display: var(--font-sans);
 }
 
 :root[data-theme="light"] {
@@ -117,7 +126,7 @@
     --success-soft: rgba(15, 157, 107, 0.11);
     --warning: #b86e00;
     --warning-soft: rgba(217, 138, 12, 0.14);
-    --danger: #d63f46;
+    --danger: #c42f37;
     --danger-strong: #d63f46;
     --danger-soft: rgba(214, 63, 70, 0.1);
 
@@ -126,10 +135,255 @@
     --today: #5457e5;
     --today-soft: rgba(84, 87, 229, 0.07);
     --bar-shadow: 0 1px 2px rgba(15, 23, 42, 0.18);
+    --sticky-shadow: rgba(15, 23, 42, 0.1);
 
     --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.05);
     --shadow-pop: 0 16px 40px rgba(15, 23, 42, 0.16), 0 2px 8px rgba(15, 23, 42, 0.08);
     --overlay: rgba(15, 23, 42, 0.38);
+}
+
+/* 学术：纸面底色、墨色细线、绛红点缀，衬线标题 */
+:root[data-theme="academic"] {
+    color-scheme: light;
+
+    --primary: #8c1c13;
+    --primary-strong: #8c1c13;
+    --primary-hover: #a3261c;
+    --primary-text: #8c1c13;
+    --primary-soft: rgba(140, 28, 19, 0.08);
+    --primary-ring: rgba(140, 28, 19, 0.26);
+    --text-on-primary: #fdfcf8;
+
+    --bg-app: #f4f1e8;
+    --bg-sidebar: #faf8f1;
+    --bg-surface: #fdfcf8;
+    --bg-surface-hover: #f4f1e6;
+    --bg-elevated: #fdfcf8;
+    --bg-inset: #ffffff;
+    --bg-hover: rgba(0, 0, 0, 0.045);
+    --bg-pressed: rgba(0, 0, 0, 0.08);
+
+    --text-primary: #161616;
+    --text-secondary: #3f3d39;
+    --text-muted: #6b675e;
+
+    --border: rgba(0, 0, 0, 0.17);
+    --border-subtle: rgba(0, 0, 0, 0.09);
+    --border-strong: rgba(0, 0, 0, 0.42);
+
+    --success: #2f6b3a;
+    --success-soft: rgba(47, 107, 58, 0.11);
+    --warning: #8a5a00;
+    --warning-soft: rgba(138, 90, 0, 0.12);
+    --danger: #a3261c;
+    --danger-strong: #a3261c;
+    --danger-soft: rgba(163, 38, 28, 0.09);
+
+    --grid-line: rgba(0, 0, 0, 0.085);
+    --weekend: rgba(0, 0, 0, 0.032);
+    --today: #8c1c13;
+    --today-soft: rgba(140, 28, 19, 0.1);
+    --bar-shadow: 0 0 0 0 transparent;
+    --bar-radius: 2px;
+    --sticky-shadow: rgba(0, 0, 0, 0.1);
+
+    --logo-bg: #1f1f1f;
+    --logo-fg: #fdfcf8;
+    --logo-shadow: none;
+
+    --shadow-card: none;
+    --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.16), 0 0 0 1px rgba(0, 0, 0, 0.3);
+    --overlay: rgba(32, 30, 24, 0.4);
+
+    --radius-sm: 2px;
+    --radius-md: 3px;
+    --radius-lg: 3px;
+    --radius-xl: 4px;
+
+    --font-display: "Iowan Old Style", "Palatino Linotype", "Times New Roman", "Songti SC", "STSong",
+        "Noto Serif CJK SC", "Source Han Serif SC", SimSun, serif;
+}
+
+/* 赛博朋克：近黑底色、青色霓虹描边、品红今日线，等宽标题 */
+:root[data-theme="cyber"] {
+    color-scheme: dark;
+
+    --primary: #00e5ff;
+    --primary-strong: #00d8f0;
+    --primary-hover: #5cf2ff;
+    --primary-text: #5ffbf1;
+    --primary-soft: rgba(0, 229, 255, 0.12);
+    --primary-ring: rgba(0, 229, 255, 0.4);
+    --text-on-primary: #021318;
+
+    --bg-app: #05070d;
+    --bg-sidebar: #060a13;
+    --bg-surface: #080e1a;
+    --bg-surface-hover: #0c1626;
+    --bg-elevated: #0a1220;
+    --bg-inset: #050a13;
+    --bg-hover: rgba(0, 229, 255, 0.07);
+    --bg-pressed: rgba(0, 229, 255, 0.13);
+
+    --text-primary: #d6f8ff;
+    --text-secondary: #9fd9e6;
+    --text-muted: #5f9fb3;
+
+    --border: rgba(0, 229, 255, 0.2);
+    --border-subtle: rgba(0, 229, 255, 0.09);
+    --border-strong: rgba(0, 229, 255, 0.42);
+
+    --success: #39ffb0;
+    --success-soft: rgba(57, 255, 176, 0.12);
+    --warning: #ffd166;
+    --warning-soft: rgba(255, 209, 102, 0.13);
+    --danger: #ff5c9a;
+    --danger-strong: #f0307c;
+    --danger-soft: rgba(255, 92, 154, 0.14);
+
+    --grid-line: rgba(0, 229, 255, 0.07);
+    --weekend: rgba(0, 229, 255, 0.03);
+    --today: #ff3df2;
+    --today-soft: rgba(255, 61, 242, 0.18);
+    --bar-shadow: 0 0 0 0 transparent;
+    --bar-radius: 3px;
+    --sticky-shadow: rgba(0, 0, 0, 0.5);
+
+    --logo-bg: linear-gradient(140deg, #00e5ff, #ff3df2);
+    --logo-fg: #05070d;
+    --logo-shadow: 0 0 14px rgba(0, 229, 255, 0.45);
+
+    --shadow-card: 0 0 26px rgba(0, 229, 255, 0.07);
+    --shadow-pop: 0 0 0 1px rgba(0, 229, 255, 0.22), 0 0 44px rgba(0, 229, 255, 0.14), 0 20px 50px rgba(0, 0, 0, 0.6);
+    --overlay: rgba(2, 4, 9, 0.74);
+
+    --radius-sm: 2px;
+    --radius-md: 3px;
+    --radius-lg: 4px;
+    --radius-xl: 6px;
+
+    --font-display: "SF Mono", "JetBrains Mono", "Cascadia Mono", Consolas, "PingFang SC", "Microsoft YaHei", monospace;
+}
+
+/* 卡通：奶油底色、墨色粗描边、错位的硬投影，圆体标题 */
+:root[data-theme="cartoon"] {
+    color-scheme: light;
+
+    --ink: #2d2a26;
+
+    --primary: #ff6b6b;
+    --primary-strong: #ff7a6b;
+    --primary-hover: #ff8f82;
+    --primary-text: #d43f3a;
+    --primary-soft: rgba(255, 107, 107, 0.16);
+    --primary-ring: rgba(255, 107, 107, 0.4);
+    --text-on-primary: #2d2a26;
+
+    --bg-app: #fff1c9;
+    --bg-sidebar: #fff8e3;
+    --bg-surface: #fffdf5;
+    --bg-surface-hover: #fff3d3;
+    --bg-elevated: #fffdf5;
+    --bg-inset: #ffffff;
+    --bg-hover: rgba(45, 42, 38, 0.06);
+    --bg-pressed: rgba(45, 42, 38, 0.11);
+
+    --text-primary: #2d2a26;
+    --text-secondary: #554d43;
+    --text-muted: #6f6556;
+
+    --border: rgba(45, 42, 38, 0.24);
+    --border-subtle: rgba(45, 42, 38, 0.12);
+    --border-strong: #2d2a26;
+
+    --success: #1f9d63;
+    --success-soft: rgba(31, 157, 99, 0.14);
+    --warning: #b86400;
+    --warning-soft: rgba(255, 170, 60, 0.22);
+    --danger: #c22b2b;
+    --danger-strong: #e8504c;
+    --danger-soft: rgba(220, 59, 59, 0.12);
+
+    --grid-line: rgba(45, 42, 38, 0.08);
+    --weekend: rgba(255, 170, 60, 0.13);
+    --today: #ff5a5a;
+    --today-soft: rgba(255, 90, 90, 0.2);
+    --bar-shadow: 2px 2px 0 var(--ink);
+    --bar-radius: 10px;
+    --sticky-shadow: rgba(45, 42, 38, 0.12);
+
+    --logo-bg: #ffd166;
+    --logo-fg: #2d2a26;
+    --logo-shadow: inset 0 0 0 2px var(--ink), 2px 2px 0 var(--ink);
+
+    --shadow-card: 4px 4px 0 var(--ink);
+    --shadow-pop: 6px 6px 0 var(--ink);
+    --overlay: rgba(70, 52, 20, 0.42);
+
+    --radius-sm: 8px;
+    --radius-md: 10px;
+    --radius-lg: 14px;
+    --radius-xl: 18px;
+
+    --font-display: "Comic Sans MS", "Chalkboard SE", "Yuanti SC", YouYuan, "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+/* 喜庆：朱红底、米色纸面、金色描边，楷体标题 */
+:root[data-theme="festive"] {
+    color-scheme: light;
+
+    --gold: #c9982e;
+
+    --primary: #c9982e;
+    --primary-strong: #d9ab3f;
+    --primary-hover: #e6bb55;
+    --primary-text: #9b1c16;
+    --primary-soft: rgba(201, 152, 46, 0.2);
+    --primary-ring: rgba(201, 152, 46, 0.5);
+    --text-on-primary: #5a1a14;
+
+    --bg-app: #a81e18;
+    --bg-sidebar: #8f1812;
+    --bg-surface: #fff8ec;
+    --bg-surface-hover: #fbedd4;
+    --bg-elevated: #fffaf0;
+    --bg-inset: #fffdf8;
+    --bg-hover: rgba(155, 28, 22, 0.06);
+    --bg-pressed: rgba(155, 28, 22, 0.11);
+
+    --text-primary: #4a1510;
+    --text-secondary: #7a3a2a;
+    --text-muted: #96684a;
+
+    --border: rgba(201, 152, 46, 0.5);
+    --border-subtle: rgba(201, 152, 46, 0.24);
+    --border-strong: rgba(190, 140, 36, 0.9);
+
+    --success: #23784a;
+    --success-soft: rgba(35, 120, 74, 0.12);
+    --warning: #a05a00;
+    --warning-soft: rgba(201, 152, 46, 0.22);
+    --danger: #b3211b;
+    --danger-strong: #b3211b;
+    --danger-soft: rgba(179, 33, 27, 0.1);
+
+    --grid-line: rgba(160, 40, 30, 0.09);
+    --weekend: rgba(201, 152, 46, 0.11);
+    --today: #c62f26;
+    --today-soft: rgba(198, 47, 38, 0.14);
+    --bar-shadow: 0 1px 2px rgba(90, 26, 20, 0.25);
+    --bar-radius: 6px;
+    --sticky-shadow: rgba(90, 26, 20, 0.12);
+
+    --logo-bg: linear-gradient(140deg, #f0cd72, #c9982e);
+    --logo-fg: #8f1812;
+    --logo-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 2px 6px rgba(0, 0, 0, 0.25);
+
+    --shadow-card: 0 2px 10px rgba(60, 8, 4, 0.3);
+    --shadow-pop: 0 18px 44px rgba(60, 8, 4, 0.42), 0 0 0 1px rgba(201, 152, 46, 0.6);
+    --overlay: rgba(60, 8, 4, 0.55);
+
+    --font-display: "Kaiti SC", KaiTi, STKaiti, "Songti SC", "Noto Serif CJK SC", serif;
 }
 
 /* ==========================================
@@ -352,6 +606,7 @@ a:hover {
 }
 
 .logo {
+    font-family: var(--font-display);
     display: flex;
     align-items: center;
     gap: 10px;
@@ -368,9 +623,9 @@ a:hover {
     align-items: center;
     justify-content: center;
     border-radius: 8px;
-    background: linear-gradient(140deg, #7c83ff, #5457e5);
-    color: #ffffff;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 2px 6px rgba(84, 87, 229, 0.35);
+    background: var(--logo-bg);
+    color: var(--logo-fg);
+    box-shadow: var(--logo-shadow);
 }
 
 .logo-mark .icon {
@@ -671,6 +926,7 @@ a:hover {
 }
 
 .current-project-name {
+    font-family: var(--font-display);
     font-size: 1.22rem;
     font-weight: 650;
     letter-spacing: 0.005em;
@@ -715,17 +971,6 @@ a:hover {
 /* 侧边栏开关只在小屏幕上出现 */
 .btn-tool.sidebar-toggle {
     display: none;
-}
-
-/* 主题按钮显示“将切换到”的主题 */
-.icon-theme-dark,
-:root[data-theme="light"] .icon-theme-light {
-    display: none;
-}
-
-:root[data-theme="light"] .icon-theme-dark,
-.icon-theme-light {
-    display: block;
 }
 
 .view-controls {
@@ -805,6 +1050,7 @@ a:hover {
 }
 
 .gantt-empty-state h3 {
+    font-family: var(--font-display);
     font-size: 1.15rem;
     font-weight: 650;
     margin-bottom: 6px;
@@ -900,6 +1146,7 @@ a:hover {
 }
 
 .timeline-group {
+    font-family: var(--font-display);
     flex: 0 0 calc(var(--span) * var(--cell-w));
     min-width: 0;
     overflow: clip;
@@ -1105,7 +1352,7 @@ a:hover {
     bottom: -1px;
     left: 100%;
     width: 10px;
-    background: linear-gradient(to right, rgba(0, 0, 0, 0.28), transparent);
+    background: linear-gradient(to right, var(--sticky-shadow), transparent);
     opacity: 0;
     pointer-events: none;
     transition: opacity var(--transition-normal);
@@ -1121,12 +1368,6 @@ a:hover {
 .gantt-viewport.scrolled-x .task-info::after,
 .gantt-viewport.scrolled-x .gantt-fill::after {
     opacity: 1;
-}
-
-:root[data-theme="light"] .gantt-corner::after,
-:root[data-theme="light"] .task-info::after,
-:root[data-theme="light"] .gantt-fill::after {
-    background: linear-gradient(to right, rgba(15, 23, 42, 0.1), transparent);
 }
 
 .task-checkbox {
@@ -1269,7 +1510,7 @@ a:hover {
     display: flex;
     align-items: center;
     overflow: clip;
-    border-radius: 7px;
+    border-radius: var(--bar-radius);
     /* 填充色由行内的 background-color 给出（已校验的十六进制色），不经过自定义属性：
        改写页面颜色的浏览器扩展会丢掉行内的自定义属性，任务条就变成透明 */
     background-color: var(--primary);
@@ -1478,6 +1719,7 @@ a:hover {
 }
 
 .modal-header h3 {
+    font-family: var(--font-display);
     display: flex;
     align-items: center;
     gap: 8px;
@@ -1540,6 +1782,7 @@ a:hover {
 }
 
 .login-welcome h3 {
+    font-family: var(--font-display);
     margin: 14px 0 6px;
     font-size: 1.22rem;
     font-weight: 650;
@@ -2048,6 +2291,7 @@ a:hover {
 }
 
 .dialog-content h3 {
+    font-family: var(--font-display);
     margin: 6px 0 6px;
     font-size: 1.07rem;
     font-weight: 650;
@@ -2453,5 +2697,474 @@ a:hover {
         animation-duration: 0.01ms !important;
         animation-iteration-count: 1 !important;
         transition-duration: 0.01ms !important;
+    }
+}
+
+/* ==========================================
+   8. 主题菜单与各主题的细节样式
+   ========================================== */
+
+/* 主题菜单：在工具栏之外，位置由脚本对齐到主题按钮下方 */
+.theme-menu {
+    position: fixed;
+    z-index: 950;
+    width: 236px;
+    padding: 6px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-lg);
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+    box-shadow: var(--shadow-pop);
+    animation: rise-in 0.14s ease;
+}
+
+.theme-option {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 8px;
+    border: none;
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: var(--text-primary);
+    text-align: left;
+    transition: background var(--transition-fast);
+}
+
+.theme-option:hover,
+.theme-option:focus-visible {
+    background: var(--bg-hover);
+}
+
+.theme-option:focus-visible {
+    outline-offset: -2px;
+}
+
+.theme-option-text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    line-height: 1.3;
+}
+
+.theme-option-name {
+    font-size: 0.93rem;
+    font-weight: 550;
+}
+
+.theme-option-desc {
+    color: var(--text-muted);
+    font-size: 0.78rem;
+}
+
+.theme-option-check {
+    visibility: hidden;
+    color: var(--primary-text);
+    stroke-width: 2.2;
+}
+
+.theme-option[aria-checked="true"] .theme-option-check {
+    visibility: visible;
+}
+
+/* 每个主题的缩略图：侧边栏色块 + 两根任务条。颜色是各主题固定的代表色，不随当前主题变化 */
+.theme-swatch {
+    position: relative;
+    width: 38px;
+    height: 27px;
+    flex-shrink: 0;
+    overflow: hidden;
+    border-radius: 6px;
+    background: var(--sw-bg);
+    box-shadow: inset 0 0 0 1px var(--sw-line);
+}
+
+.theme-swatch i {
+    position: absolute;
+    display: block;
+    height: 4px;
+    border-radius: 2px;
+}
+
+.theme-swatch i:nth-child(1) {
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 10px;
+    height: auto;
+    border-radius: 0;
+    background: var(--sw-side);
+}
+
+.theme-swatch i:nth-child(2) {
+    top: 7px;
+    left: 14px;
+    width: 14px;
+    background: var(--sw-a);
+}
+
+.theme-swatch i:nth-child(3) {
+    top: 16px;
+    left: 20px;
+    width: 13px;
+    background: var(--sw-b);
+}
+
+.theme-swatch[data-swatch="system"] {
+    --sw-bg: linear-gradient(135deg, #13161d 50%, #ffffff 50%);
+    --sw-side: transparent;
+    --sw-a: #7c83ff;
+    --sw-b: #5b5fe9;
+    --sw-line: rgba(128, 132, 150, 0.5);
+}
+
+.theme-swatch[data-swatch="dark"] {
+    --sw-bg: #13161d;
+    --sw-side: #0a0c11;
+    --sw-a: #6366f1;
+    --sw-b: #34c38f;
+    --sw-line: rgba(255, 255, 255, 0.18);
+}
+
+.theme-swatch[data-swatch="light"] {
+    --sw-bg: #ffffff;
+    --sw-side: #e9ebf1;
+    --sw-a: #5b5fe9;
+    --sw-b: #10b981;
+    --sw-line: rgba(15, 23, 42, 0.2);
+}
+
+.theme-swatch[data-swatch="academic"] {
+    --sw-bg: #fdfcf8;
+    --sw-side: #e6e1d2;
+    --sw-a: #8c1c13;
+    --sw-b: #2b2b2b;
+    --sw-line: rgba(0, 0, 0, 0.5);
+}
+
+.theme-swatch[data-swatch="cyber"] {
+    --sw-bg: #080e1a;
+    --sw-side: #03050a;
+    --sw-a: #00e5ff;
+    --sw-b: #ff3df2;
+    --sw-line: rgba(0, 229, 255, 0.55);
+}
+
+.theme-swatch[data-swatch="cartoon"] {
+    --sw-bg: #fffdf5;
+    --sw-side: #ffd166;
+    --sw-a: #ff6b6b;
+    --sw-b: #4dabf7;
+    --sw-line: #2d2a26;
+}
+
+.theme-swatch[data-swatch="festive"] {
+    --sw-bg: #fff8ec;
+    --sw-side: #a81e18;
+    --sw-a: #c9982e;
+    --sw-b: #c62f26;
+    --sw-line: #c9982e;
+}
+
+/* ---------- 学术 ---------- */
+
+/* 方格纸底纹 */
+:root[data-theme="academic"] body {
+    background-image:
+        linear-gradient(rgba(0, 0, 0, 0.028) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(0, 0, 0, 0.028) 1px, transparent 1px);
+    background-size: 24px 24px;
+}
+
+/* 三线表：上下粗线、表头下细线，没有左右边框 */
+:root[data-theme="academic"] .gantt-card {
+    border: none;
+    border-top: 2px solid #1f1f1f;
+    border-bottom: 2px solid #1f1f1f;
+    border-radius: 0;
+}
+
+:root[data-theme="academic"] .gantt-header {
+    border-bottom-color: #1f1f1f;
+}
+
+:root[data-theme="academic"] .current-project-name {
+    font-size: 1.32rem;
+    font-weight: 700;
+}
+
+/* 任务条：墨线描边加斜纹，黑白打印也能分辨 */
+:root[data-theme="academic"] .gantt-bar {
+    background-image: repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.26) 0 1.5px, transparent 1.5px 6px);
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.72);
+}
+
+:root[data-theme="academic"] .gantt-bar:hover {
+    box-shadow: inset 0 0 0 1px #000000, 0 2px 6px rgba(0, 0, 0, 0.22);
+}
+
+:root[data-theme="academic"] .btn-primary {
+    box-shadow: none;
+}
+
+:root[data-theme="academic"] .btn-view.active {
+    box-shadow: 0 0 0 1px var(--border-strong);
+}
+
+/* ---------- 赛博朋克 ---------- */
+
+/* 点阵底纹，上青下品红的微弱辉光 */
+:root[data-theme="cyber"] body {
+    background-image:
+        radial-gradient(rgba(0, 229, 255, 0.12) 1px, transparent 1.5px),
+        linear-gradient(180deg, rgba(0, 229, 255, 0.05), transparent 32%, transparent 68%, rgba(255, 61, 242, 0.07));
+    background-size: 22px 22px, 100% 100%;
+}
+
+:root[data-theme="cyber"] .logo,
+:root[data-theme="cyber"] .current-project-name {
+    color: var(--primary-text);
+    letter-spacing: 0.03em;
+    text-shadow: 0 0 14px rgba(95, 251, 241, 0.42);
+}
+
+:root[data-theme="cyber"] .timeline-cell,
+:root[data-theme="cyber"] .task-meta {
+    font-family: var(--font-display);
+}
+
+:root[data-theme="cyber"] .gantt-card {
+    border-color: var(--border-strong);
+}
+
+:root[data-theme="cyber"] .btn-primary {
+    font-weight: 600;
+    box-shadow: 0 0 14px rgba(0, 229, 255, 0.38);
+}
+
+/* 任务条：压暗的填充色，同色的描边与辉光 */
+:root[data-theme="cyber"] .gantt-bar {
+    background-image: linear-gradient(rgba(5, 7, 13, 0.52), rgba(5, 7, 13, 0.52));
+    box-shadow: inset 0 0 0 1.5px var(--bar-color, var(--primary)), 0 0 11px -1px var(--bar-color, var(--primary));
+    color: #ffffff;
+}
+
+:root[data-theme="cyber"] .gantt-bar:hover {
+    box-shadow: inset 0 0 0 1.5px var(--bar-color, var(--primary)), 0 0 18px var(--bar-color, var(--primary));
+}
+
+:root[data-theme="cyber"] .gantt-bar .gantt-bar-label {
+    text-shadow: 0 0 6px rgba(0, 0, 0, 0.8);
+}
+
+:root[data-theme="cyber"] .timeline-cell.today .day-num {
+    background: var(--today);
+    color: #1c0220;
+    box-shadow: 0 0 10px rgba(255, 61, 242, 0.6);
+}
+
+:root[data-theme="cyber"] .gantt-today-line {
+    opacity: 0.9;
+    box-shadow: 0 0 8px var(--today);
+}
+
+/* ---------- 卡通 ---------- */
+
+/* 暖色波点 */
+:root[data-theme="cartoon"] body {
+    background-image: radial-gradient(rgba(255, 170, 60, 0.3) 2.2px, transparent 2.7px);
+    background-size: 24px 24px;
+}
+
+:root[data-theme="cartoon"] .sidebar {
+    border-right: 2px solid var(--ink);
+}
+
+:root[data-theme="cartoon"] .gantt-card,
+:root[data-theme="cartoon"] .modal,
+:root[data-theme="cartoon"] .toast,
+:root[data-theme="cartoon"] .gantt-tooltip,
+:root[data-theme="cartoon"] .theme-menu {
+    border: 2px solid var(--ink);
+}
+
+/* 给右下方的硬投影留出位置 */
+:root[data-theme="cartoon"] .gantt-container {
+    padding-right: 24px;
+    padding-bottom: 24px;
+}
+
+:root[data-theme="cartoon"] .btn-primary,
+:root[data-theme="cartoon"] .btn-secondary,
+:root[data-theme="cartoon"] .btn-tool,
+:root[data-theme="cartoon"] .btn-sync,
+:root[data-theme="cartoon"] .view-controls,
+:root[data-theme="cartoon"] .user-info,
+:root[data-theme="cartoon"] .empty-icon {
+    border: 2px solid var(--ink);
+    box-shadow: 2px 2px 0 var(--ink);
+}
+
+:root[data-theme="cartoon"] .btn-primary {
+    font-weight: 700;
+}
+
+:root[data-theme="cartoon"] .btn-primary:active,
+:root[data-theme="cartoon"] .btn-secondary:active,
+:root[data-theme="cartoon"] .btn-tool:active,
+:root[data-theme="cartoon"] .btn-sync:active {
+    transform: translate(2px, 2px);
+    box-shadow: none;
+}
+
+:root[data-theme="cartoon"] .btn-view {
+    height: 24px;
+}
+
+:root[data-theme="cartoon"] .btn-view.active {
+    background: #ffd166;
+    color: var(--ink);
+    box-shadow: inset 0 0 0 1.5px var(--ink);
+}
+
+:root[data-theme="cartoon"] .project-item.active {
+    background: #ffe7a3;
+    color: var(--ink);
+    box-shadow: inset 0 0 0 1.5px var(--ink);
+}
+
+:root[data-theme="cartoon"] .project-item.active .project-icon {
+    color: var(--ink);
+}
+
+:root[data-theme="cartoon"] .gantt-header {
+    border-bottom: 2px solid var(--ink);
+}
+
+:root[data-theme="cartoon"] .task-checkbox {
+    border-color: var(--ink);
+}
+
+:root[data-theme="cartoon"] .timeline-cell.today .day-num {
+    box-shadow: 0 0 0 1.5px var(--ink);
+}
+
+/* 任务条：粗描边、上半部提亮的赛璐珞式两段色、错位投影 */
+:root[data-theme="cartoon"] .gantt-bar {
+    background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.26) 46%, transparent 46%);
+    box-shadow: inset 0 0 0 2px var(--ink), 2px 3px 0 var(--ink);
+}
+
+:root[data-theme="cartoon"] .gantt-bar:hover {
+    box-shadow: inset 0 0 0 2px var(--ink), 3px 4px 0 var(--ink);
+}
+
+/* ---------- 喜庆 ---------- */
+
+/* 朱红底上的金色鳞纹 */
+:root[data-theme="festive"] body {
+    background-image:
+        radial-gradient(circle at 50% 135%, transparent 19px, rgba(255, 215, 130, 0.1) 20px, transparent 21.5px),
+        radial-gradient(circle at 0 85%, transparent 19px, rgba(255, 215, 130, 0.1) 20px, transparent 21.5px),
+        radial-gradient(circle at 100% 85%, transparent 19px, rgba(255, 215, 130, 0.1) 20px, transparent 21.5px);
+    background-size: 40px 24px;
+}
+
+/* 直接落在红底上的区域换一组配色：米色文字、金色描边、半透明控件 */
+:root[data-theme="festive"] .sidebar,
+:root[data-theme="festive"] .toolbar,
+:root[data-theme="festive"] .gantt-empty-state {
+    --text-primary: #fff1d0;
+    --text-secondary: rgba(255, 241, 208, 0.86);
+    --text-muted: rgba(255, 241, 208, 0.76);
+    --border: rgba(240, 200, 110, 0.4);
+    --border-subtle: rgba(240, 200, 110, 0.2);
+    --border-strong: rgba(240, 200, 110, 0.72);
+    --bg-surface: rgba(255, 244, 214, 0.08);
+    --bg-surface-hover: rgba(255, 244, 214, 0.16);
+    --bg-inset: rgba(0, 0, 0, 0.17);
+    --bg-elevated: rgba(255, 217, 138, 0.24);
+    --bg-hover: rgba(255, 244, 214, 0.09);
+    --bg-pressed: rgba(255, 244, 214, 0.17);
+    --primary-soft: rgba(240, 200, 110, 0.22);
+    --primary-text: #ffd98a;
+    --success: #a5e6c0;
+    --warning: #ffd98a;
+    --danger: #ffc2b8;
+
+    color: var(--text-primary);
+}
+
+:root[data-theme="festive"] .sidebar {
+    border-right-color: rgba(240, 200, 110, 0.45);
+}
+
+:root[data-theme="festive"] .logo {
+    font-size: 1.24rem;
+    letter-spacing: 0.08em;
+}
+
+:root[data-theme="festive"] .current-project-name {
+    font-size: 1.46rem;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+}
+
+:root[data-theme="festive"] .modal-header h3,
+:root[data-theme="festive"] .login-welcome h3,
+:root[data-theme="festive"] .dialog-content h3 {
+    color: #9b1c16;
+    font-size: 1.24rem;
+    letter-spacing: 0.04em;
+}
+
+:root[data-theme="festive"] .btn-primary {
+    background: linear-gradient(180deg, #ecc766, #cf9f33);
+    font-weight: 600;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 1px 3px rgba(60, 8, 4, 0.35);
+}
+
+:root[data-theme="festive"] .btn-primary:hover {
+    background: linear-gradient(180deg, #f4d680, #dbad42);
+}
+
+/* 金色双线边框 */
+:root[data-theme="festive"] .gantt-card {
+    border-color: var(--gold);
+    border-radius: 6px;
+    box-shadow: 0 0 0 3px #fff8ec, 0 0 0 4.5px var(--gold), 0 6px 18px rgba(60, 8, 4, 0.35);
+}
+
+:root[data-theme="festive"] .gantt-container {
+    padding: 5px 25px 25px;
+}
+
+:root[data-theme="festive"] .modal {
+    border-color: var(--gold);
+}
+
+:root[data-theme="festive"] .timeline-cell.today .day-num {
+    background: var(--today);
+    color: #fff3d6;
+}
+
+:root[data-theme="festive"] .gantt-bar {
+    box-shadow: inset 0 0 0 1px rgba(201, 152, 46, 0.95), var(--bar-shadow);
+}
+
+:root[data-theme="festive"] .gantt-bar:hover {
+    box-shadow: inset 0 0 0 1px #e6bb55, 0 3px 10px rgba(90, 26, 20, 0.35);
+}
+
+@media (max-width: 768px) {
+    :root[data-theme="cartoon"] .gantt-container {
+        padding-right: 14px;
+        padding-bottom: 14px;
+    }
+
+    :root[data-theme="festive"] .gantt-container {
+        padding: 5px 13px 13px;
     }
 }

@@ -717,7 +717,14 @@ test('an edit waiting for auto-sync is uploaded when the page is closed', async 
     expect(await page.evaluate(() => AppState.autoSyncTimer)).toBeNull();
 });
 
-test('the theme follows the system until toggled, then persists and reaches other tabs', async ({ browser }) => {
+const pickTheme = async (page, choice) => {
+    await page.locator('#themeToggle').click();
+    await page.locator(`#themeMenu [data-theme-choice="${choice}"]`).click();
+    await expect(page.locator('#themeMenu')).toBeHidden();
+};
+const THEMES = ['dark', 'light', 'academic', 'cyber', 'cartoon', 'festive'];
+
+test('the theme follows the system until one is picked, then persists and reaches other tabs', async ({ browser }) => {
     const context = await browser.newContext({ colorScheme: 'light' });
     const page = await context.newPage();
     const theme = target => target.evaluate(() => document.documentElement.dataset.theme);
@@ -731,7 +738,7 @@ test('the theme follows the system until toggled, then persists and reaches othe
 
     const other = await context.newPage();
     await other.goto('/');
-    await page.locator('#themeToggle').click();
+    await pickTheme(page, 'light');
     expect(await theme(page)).toBe('light');
     await expect.poll(() => theme(other)).toBe('light');
     // An explicit choice wins over the system setting, including on the next load before the app script runs.
@@ -739,9 +746,110 @@ test('the theme follows the system until toggled, then persists and reaches othe
     expect(await theme(page)).toBe('light');
     expect(await page.evaluate(() => localStorage.getItem('gantt_theme'))).toBe('light');
     // Native date and time controls follow the theme instead of staying white on dark.
-    await page.locator('#themeToggle').click();
+    await pickTheme(page, 'cyber');
     expect(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe('dark');
+    await expect.poll(() => theme(other)).toBe('cyber');
+
+    // "Follow the system" clears the choice here and in the other tab.
+    await pickTheme(page, 'system');
+    expect(await page.evaluate(() => localStorage.getItem('gantt_theme'))).toBeNull();
+    expect(await theme(page)).toBe('dark');
+    // The other tab was not switched to a dark system setting, so it goes back to light.
+    await expect.poll(() => theme(other)).toBe('light');
+    // A stored value from some other version is ignored instead of leaving the page unstyled.
+    await page.evaluate(() => localStorage.setItem('gantt_theme', 'unknown-theme'));
+    await page.reload();
+    expect(await theme(page)).toBe('dark');
     await context.close();
+});
+
+test('the theme menu lists every theme and works from the keyboard', async ({ page }) => {
+    await enter(page);
+    const toggle = page.locator('#themeToggle');
+    const menu = page.locator('#themeMenu');
+    await expect(menu).toBeHidden();
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(await menu.locator('[data-theme-choice]').evaluateAll(options => options.map(option => option.dataset.themeChoice)))
+        .toEqual(['system', ...THEMES]);
+    // Nothing chosen yet: "follow the system" is the checked and focused item.
+    await expect(menu.locator('[aria-checked="true"]')).toHaveAttribute('data-theme-choice', 'system');
+    await expect(menu.locator('[data-theme-choice="system"]')).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(menu.locator('[data-theme-choice="dark"]')).toBeFocused();
+    await page.keyboard.press('End');
+    await expect(menu.locator('[data-theme-choice="festive"]')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(menu).toBeHidden();
+    await expect(toggle).toBeFocused();
+    expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe('festive');
+
+    // Escape closes only the menu; a click outside closes it as well.
+    await toggle.click();
+    await expect(menu.locator('[aria-checked="true"]')).toHaveAttribute('data-theme-choice', 'festive');
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await toggle.click();
+    await page.locator('#ganttContainer').click({ position: { x: 300, y: 300 } });
+    await expect(menu).toBeHidden();
+    // The menu stays inside the window on a phone.
+    await page.setViewportSize({ width: 390, height: 780 });
+    await toggle.click();
+    const box = await menu.boundingBox();
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(390);
+});
+
+test('every theme keeps text readable and gives the page its own look', async ({ page }) => {
+    await enter(page); await addProject(page); await addTask(page, '示例任务');
+    await page.evaluate(() => {
+        const day = offset => { const d = new Date(); d.setDate(d.getDate() + offset); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}T09:00`; };
+        AppState.getCurrentProject().tasks.push({ id: 'late', name: '示例过期任务', startDate: day(-9), endDate: day(-5), color: '#6366f1', notes: '', completed: false });
+        AppState.save(); UI.render();
+    });
+    const surfaces = new Set();
+    for (const theme of THEMES) {
+        await pickTheme(page, theme);
+        await page.mouse.move(700, 600);
+        // Colours ease between themes; measure once they have settled.
+        await page.waitForTimeout(400);
+        const result = await page.evaluate(() => {
+            const parse = colour => colour.match(/[\d.]+/g).map(Number);
+            const luminance = ([r, g, b]) => { const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+            const over = (top, base) => { const alpha = top[3] ?? 1; return [0, 1, 2].map(i => top[i] * alpha + base[i] * (1 - alpha)); };
+            const backdrop = element => {
+                const layers = [];
+                for (let node = element; node; node = node.parentElement) {
+                    const colour = parse(getComputedStyle(node).backgroundColor);
+                    layers.push(colour);
+                    if ((colour[3] ?? 1) === 1) break;
+                }
+                let base = layers.pop();
+                while (layers.length) base = over(layers.pop(), base);
+                return base;
+            };
+            const contrast = selector => {
+                const element = document.querySelector(selector);
+                const base = backdrop(element);
+                const [light, dark] = [luminance(over(parse(getComputedStyle(element).color), base)), luminance(base)].sort((a, b) => b - a);
+                return (light + 0.05) / (dark + 0.05);
+            };
+            const selectors = ['.current-project-name', '.logo', '.project-item.active .project-name', '.section-header', '.task-name',
+                '.task-dates', '.task-due.due-overdue', '.timeline-cell .day-num', '.timeline-cell.today .day-num', '.btn-tool',
+                '.btn-view:not(.active)', '.btn-view.active', '.btn-sync', '.sync-text', '.btn-settings', '.gantt-corner', '.user-name'];
+            return {
+                low: selectors.map(selector => [selector, contrast(selector)]).filter(([, ratio]) => ratio < 4.5).map(([selector, ratio]) => `${selector} ${ratio.toFixed(2)}`),
+                surface: getComputedStyle(document.body).backgroundColor + getComputedStyle(document.querySelector('.gantt-card')).backgroundColor,
+                bar: getComputedStyle(document.querySelector('.gantt-bar')).backgroundColor
+            };
+        });
+        expect(result.low, `low-contrast text in the ${theme} theme`).toEqual([]);
+        // The task's own colour is kept in every theme.
+        expect(result.bar).toBe('rgb(99, 102, 241)');
+        surfaces.add(result.surface);
+    }
+    expect(surfaces.size).toBe(THEMES.length);
 });
 
 test('task bars keep their colour when an extension strips inline custom properties', async ({ page }) => {
@@ -762,15 +870,20 @@ test('the export style starts from the interface theme until one is picked by ha
     expect(await checkedStyle()).toBe(current);
     await page.locator('#cancelExport').click();
 
-    await page.locator('#themeToggle').click();
-    await page.locator('#exportBtn').click();
-    expect(await checkedStyle()).toBe(current === 'dark' ? 'light' : 'dark');
+    // Interface themes and export styles share their names.
+    for (const theme of ['festive', 'academic']) {
+        await pickTheme(page, theme);
+        await page.locator('#exportBtn').click();
+        expect(await checkedStyle()).toBe(theme);
+        await page.locator('#cancelExport').click();
+    }
     // A style picked by hand is kept when the theme changes again.
-    await page.locator('input[name="exportStyle"][value="academic"]').check({ force: true });
-    await page.locator('#cancelExport').click();
-    await page.locator('#themeToggle').click();
     await page.locator('#exportBtn').click();
-    expect(await checkedStyle()).toBe('academic');
+    await page.locator('input[name="exportStyle"][value="cartoon"]').check({ force: true });
+    await page.locator('#cancelExport').click();
+    await pickTheme(page, 'cyber');
+    await page.locator('#exportBtn').click();
+    expect(await checkedStyle()).toBe('cartoon');
 });
 
 test('confirmation dialogs trap focus, close with Escape, and default to the safe action', async ({ page }) => {

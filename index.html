@@ -40,6 +40,7 @@
         <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5" /><path d="M4 7.5l8 6 8-6" /></symbol>
         <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" /><path d="M12 2.5V5" /><path d="M12 19v2.5" /><path d="M2.5 12H5" /><path d="M19 12h2.5" /><path d="M5.3 5.3l1.8 1.8" /><path d="M16.9 16.9l1.8 1.8" /><path d="M18.7 5.3l-1.8 1.8" /><path d="M7.1 16.9l-1.8 1.8" /></symbol>
         <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a7 7 0 1 0 10.5 10.5z" /></symbol>
+        <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1 0 1.7-.8 1.7-1.7 0-.5-.2-.9-.5-1.2-.3-.3-.4-.7-.4-1.1 0-.9.7-1.7 1.7-1.7h2a4.5 4.5 0 0 0 4.5-4.5C21 6.5 17 3 12 3z" /><circle cx="7.5" cy="11.5" r="0.6" /><circle cx="10" cy="7.6" r="0.6" /><circle cx="14.5" cy="7.300" r="0.6" /><circle cx="17.300" cy="10.6" r="0.6" /></symbol>
         <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16" /><path d="M4 12h16" /><path d="M4 17h16" /></symbol>
         <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="M14.5 6l-6 6 6 6" /></symbol>
         <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="M9.5 6l6 6-6 6" /></symbol>
@@ -144,9 +145,8 @@
                         <svg class="icon" aria-hidden="true"><use href="#i-image"></use></svg>
                         <span>导出</span>
                     </button>
-                    <button class="btn-tool btn-tool-icon" id="themeToggle" title="切换深色 / 浅色" aria-label="切换深色或浅色主题">
-                        <svg class="icon icon-theme-dark" aria-hidden="true"><use href="#i-moon"></use></svg>
-                        <svg class="icon icon-theme-light" aria-hidden="true"><use href="#i-sun"></use></svg>
+                    <button class="btn-tool btn-tool-icon" id="themeToggle" title="界面主题" aria-label="选择界面主题" aria-haspopup="menu" aria-expanded="false" aria-controls="themeMenu">
+                        <svg class="icon" aria-hidden="true"><use href="#i-palette"></use></svg>
                     </button>
                     <button class="btn-primary btn-add-task" id="addTaskBtn">
                         <svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>
@@ -409,6 +409,45 @@
                 <button class="btn-primary btn-block" id="loginBtn">进入系统</button>
             </div>
         </div>
+    </div>
+
+    <!-- 界面主题菜单：放在工具栏之外，位置由脚本对齐到主题按钮下方 -->
+    <div class="theme-menu" id="themeMenu" role="menu" aria-label="界面主题" hidden>
+        <button type="button" class="theme-option" role="menuitemradio" aria-checked="false" data-theme-choice="system">
+            <span class="theme-swatch" data-swatch="system" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span class="theme-option-text"><span class="theme-option-name">跟随系统</span><span class="theme-option-desc">随系统的深色 / 浅色设置</span></span>
+            <svg class="icon theme-option-check" aria-hidden="true"><use href="#i-check"></use></svg>
+        </button>
+        <button type="button" class="theme-option" role="menuitemradio" aria-checked="false" data-theme-choice="dark">
+            <span class="theme-swatch" data-swatch="dark" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span class="theme-option-text"><span class="theme-option-name">深色</span><span class="theme-option-desc">石墨色，低对比</span></span>
+            <svg class="icon theme-option-check" aria-hidden="true"><use href="#i-check"></use></svg>
+        </button>
+        <button type="button" class="theme-option" role="menuitemradio" aria-checked="false" data-theme-choice="light">
+            <span class="theme-swatch" data-swatch="light" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span class="theme-option-text"><span class="theme-option-name">浅色</span><span class="theme-option-desc">明亮清爽</span></span>
+            <svg class="icon theme-option-check" aria-hidden="true"><use href="#i-check"></use></svg>
+        </button>
+        <button type="button" class="theme-option" role="menuitemradio" aria-checked="false" data-theme-choice="academic">
+            <span class="theme-swatch" data-swatch="academic" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span class="theme-option-text"><span class="theme-option-name">学术</span><span class="theme-option-desc">纸面、衬线标题、细线</span></span>
+            <svg class="icon theme-option-check" aria-hidden="true"><use href="#i-check"></use></svg>
+        </button>
+        <button type="button" class="theme-option" role="menuitemradio" aria-checked="false" data-theme-choice="cyber">
+            <span class="theme-swatch" data-swatch="cyber" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span class="theme-option-text"><span class="theme-option-name">赛博朋克</span><span class="theme-option-desc">霓虹与等宽字</span></span>
+            <svg class="icon theme-option-check" aria-hidden="true"><use href="#i-check"></use></svg>
+        </button>
+        <button type="button" class="theme-option" role="menuitemradio" aria-checked="false" data-theme-choice="cartoon">
+            <span class="theme-swatch" data-swatch="cartoon" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span class="theme-option-text"><span class="theme-option-name">卡通</span><span class="theme-option-desc">粗描边与暖色波点</span></span>
+            <svg class="icon theme-option-check" aria-hidden="true"><use href="#i-check"></use></svg>
+        </button>
+        <button type="button" class="theme-option" role="menuitemradio" aria-checked="false" data-theme-choice="festive">
+            <span class="theme-swatch" data-swatch="festive" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span class="theme-option-text"><span class="theme-option-name">喜庆</span><span class="theme-option-desc">朱红与金色</span></span>
+            <svg class="icon theme-option-check" aria-hidden="true"><use href="#i-check"></use></svg>
+        </button>
     </div>
 
     <!-- 导出模态框 -->
