@@ -3,7 +3,7 @@ import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
 export const ROOT = fileURLToPath(new URL('../', import.meta.url));
-export const STATIC_FILES = ['index.html', 'styles.css', 'api.js', 'app.js', 'export-enhanced.js', '_headers'];
+export const STATIC_FILES = ['index.html', 'styles.css', 'theme.js', 'api.js', 'app.js', 'export-enhanced.js', '_headers'];
 export const ROOT_FILES = [...STATIC_FILES, 'worker.js', '.gitignore', '.gitattributes',
     'package.json', 'package-lock.json', 'wrangler.example.jsonc', '.dev.vars.example', 'playwright.config.mjs',
     'README.md', 'README.en.md', 'LICENSE', 'CONTRIBUTING.md', 'CODE_OF_CONDUCT.md', 'SECURITY.md',

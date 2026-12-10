@@ -9,10 +9,12 @@ A lightweight, local-first Gantt planner for coursework, research, and personal 
 ## Features
 
 - Projects and tasks with dates, notes, colors, completion, and recurring tasks.
-- Daily, weekly, monthly, and cross-project summary views.
-- PNG exports with multiple sizes and six visual themes.
+- Daily, weekly, monthly, and cross-project summary views; the timeline opens at today.
+- Six interface themes (dark, light, academic, cyber, cartoon, festive); dark or light follows the system setting until one is picked in the toolbar.
+- PNG exports at 2x resolution with multiple sizes and six visual styles.
 - Separate local profiles and optional per-profile cloud sync settings.
-- Optional due-date and overdue email reminders.
+- Local JSON backup and restore for each profile.
+- Browser due-date reminders while the page is open; optional due-date and overdue email reminders.
 
 Local profile names select browser storage; they do not authenticate users or protect data from another person using the same browser. Team deployments need server-side authentication and authorization.
 
@@ -26,7 +28,7 @@ cd gantt-oss
 node scripts/serve.mjs
 ```
 
-Open <http://127.0.0.1:4173>. No npm install, account, or API key is required for local use. Storage belongs to the browser and website origin. Clearing site data or changing origin can make it unavailable. PNG exports are not recoverable data backups.
+Open <http://127.0.0.1:4173>. No npm install, account, or API key is required for local use. Storage belongs to the browser and website origin. Clearing site data or changing origin can make it unavailable. PNG exports are not recoverable data backups; use “导出备份” (export backup) in the sidebar to save a JSON file, and “恢复备份” (restore backup) to load it, for example after moving to another origin.
 
 ## Contribute and verify
 

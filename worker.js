@@ -41,6 +41,17 @@ export function calendarDay(value, timeZone = 'Asia/Shanghai') {
     return Date.UTC(Number(fields.year), Number(fields.month) - 1, Number(fields.day)) / DAY_MS;
 }
 
+// 日历日序号对应的日期（YYYY-MM-DD），用于去重记录
+function dayKey(day) {
+    return new Date(day * DAY_MS).toISOString().slice(0, 10);
+}
+
+// 外部服务无响应时不能让整次检查一直挂起
+const REQUEST_TIMEOUT_MS = 10000;
+function fetchWithTimeout(url, init = {}) {
+    return fetch(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+}
+
 function jsonResponse(body, status = 200, extraHeaders = {}) {
     return new Response(JSON.stringify(body), {
         status,
@@ -128,41 +139,41 @@ export default {
                         continue;
                     }
 
-                    // 检查即将到期的任务
                     const now = new Date();
                     const timeZone = env.REMINDER_TIMEZONE || 'Asia/Shanghai';
+                    // 发送成功后要写回的提醒记录：任务 ID -> 字段。逐个任务发送，
+                    // 一封失败不影响其余任务，也不会丢掉已发送任务的记录。
+                    const updates = new Map();
+                    const record = (task, fields) => updates.set(task.id, { ...updates.get(task.id), ...fields });
+
+                    // 检查即将到期的任务（同一天同一档位只发一次）
                     const tasksToRemind = this.findTasksNeedingReminder(userData, now, timeZone);
                     results.checked += tasksToRemind.length;
 
                     for (const task of tasksToRemind) {
-                        if (task.reminder?.methods?.email) {
+                        if (!task.reminder?.methods?.email) continue;
+                        try {
                             await this.sendEmailReminder(email, task, env);
                             results.reminded++;
+                            record(task, { lastDueReminderKey: task.reminderKey });
+                        } catch (error) {
+                            results.errors.push({ binId, error: error.message });
                         }
                     }
 
                     // 检查过期任务（每3天提醒一次）
-                    const overdueTasks = this.findOverdueTasksNeedingReminder(userData, now, timeZone);
-                    let needsUpdate = false;
-
-                    for (const overdueTask of overdueTasks) {
-                        await this.sendOverdueReminder(email, overdueTask, env);
-                        results.overdueReminded++;
-
-                        // 更新最后提醒时间
-                        const project = userData.projects.find(p => p.id === overdueTask.projectId);
-                        if (project) {
-                            const task = project.tasks.find(t => t.id === overdueTask.id);
-                            if (task) {
-                                task.lastOverdueReminderDate = new Date().toISOString();
-                                needsUpdate = true;
-                            }
+                    for (const overdueTask of this.findOverdueTasksNeedingReminder(userData, now, timeZone)) {
+                        try {
+                            await this.sendOverdueReminder(email, overdueTask, env);
+                            results.overdueReminded++;
+                            record(overdueTask, { lastOverdueReminderDate: new Date().toISOString() });
+                        } catch (error) {
+                            results.errors.push({ binId, error: error.message });
                         }
                     }
 
-                    // 如果有更新，保存回 JSONBin
-                    if (needsUpdate) {
-                        await this.updateUserData(binId, userData, env);
+                    if (updates.size > 0) {
+                        await this.saveReminderRecords(binId, updates, env);
                     }
                 } catch (error) {
                     results.errors.push({ binId, error: error.message });
@@ -188,7 +199,7 @@ export default {
 
         // 方式2：从主控 Bin 读取用户 Bin ID 列表
         if (env.MASTER_BIN_ID) {
-            const response = await fetch(`https://api.jsonbin.io/v3/b/${env.MASTER_BIN_ID}/latest`, {
+            const response = await fetchWithTimeout(`https://api.jsonbin.io/v3/b/${env.MASTER_BIN_ID}/latest`, {
                 headers: {
                     'X-Master-Key': env.JSONBIN_API_KEY
                 }
@@ -212,7 +223,7 @@ export default {
 
     // 从 JSONBin 获取用户数据
     async fetchUserData(binId, env) {
-        const response = await fetch(`https://api.jsonbin.io/v3/b/${binId}/latest`, {
+        const response = await fetchWithTimeout(`https://api.jsonbin.io/v3/b/${binId}/latest`, {
             headers: {
                 'X-Master-Key': env.JSONBIN_API_KEY
             }
@@ -242,13 +253,15 @@ export default {
                 const daysUntilDue = calendarDay(task.endDate, timeZone) - today;
                 if (!Number.isFinite(daysUntilDue)) continue;
 
-                // 检查是否在提醒时间内
+                // 检查是否在提醒时间内；今天这一档已发送过则不再重复
                 const timings = task.reminder.timing || [1];
-                if (timings.includes(daysUntilDue)) {
+                const reminderKey = `${dayKey(today)}:${daysUntilDue}`;
+                if (timings.includes(daysUntilDue) && task.lastDueReminderKey !== reminderKey) {
                     tasksToRemind.push({
                         ...task,
                         projectName: project.name,
-                        daysUntilDue
+                        daysUntilDue,
+                        reminderKey
                     });
                 }
             }
@@ -300,22 +313,39 @@ export default {
         return overdueTasks;
     },
 
-    // 更新用户数据到 JSONBin
-    async updateUserData(binId, userData, env) {
-        const response = await fetch(`https://api.jsonbin.io/v3/b/${binId}`, {
+    // 写回提醒记录。检查期间用户可能已在浏览器中上传了新的数据，因此重新读取最新记录，
+    // 只合并提醒字段后写回，而不是用检查开始时读到的旧内容覆盖。
+    async saveReminderRecords(binId, updates, env) {
+        const latest = await this.fetchUserData(binId, env);
+        if (!latest || !Array.isArray(latest.projects)) return;
+
+        let changed = false;
+        for (const project of latest.projects) {
+            for (const task of project.tasks || []) {
+                const fields = updates.get(task.id);
+                if (fields) {
+                    Object.assign(task, fields);
+                    changed = true;
+                }
+            }
+        }
+        // 被提醒的任务都已不存在时无需写回
+        if (!changed) return;
+
+        const response = await fetchWithTimeout(`https://api.jsonbin.io/v3/b/${binId}`, {
             method: 'PUT',
             headers: {
                 'Content-Type': 'application/json',
                 'X-Master-Key': env.JSONBIN_API_KEY
             },
-            body: JSON.stringify(userData)
+            body: JSON.stringify(latest)
         });
 
         if (!response.ok) {
             throw new Error(`更新数据失败: ${response.status}`);
         }
 
-        console.log(`已更新 Bin ${binId} 的过期提醒时间`);
+        console.log(`已更新 Bin ${binId} 的提醒记录`);
     },
 
     // 发送邮件提醒
@@ -339,14 +369,16 @@ export default {
             weekday: 'long'
         });
 
+        // 应用已不再记录进度；只有旧数据带有数值进度时才显示，避免每封邮件都显示“0%”
+        const progress = Number.isFinite(task.progress) ? Math.max(0, Math.min(100, task.progress)) : null;
+
         // 纯文本版本（Gmail更喜欢同时有HTML和纯文本）
         const textContent = `
 任务提醒
 
 任务名称: ${task.name}
 项目: ${task.projectName}
-截止时间: ${formattedDate} (${dueText})
-当前进度: ${Number.isFinite(task.progress) ? Math.max(0, Math.min(100, task.progress)) : 0}%
+截止时间: ${formattedDate} (${dueText})${progress === null ? '' : `\n当前进度: ${progress}%`}
 ${task.notes ? `\n备注: ${task.notes}\n` : ''}
 
 ---
@@ -401,16 +433,16 @@ ${task.notes ? `\n备注: ${task.notes}\n` : ''}
                             <!-- Details -->
                             <table width="100%" cellpadding="0" cellspacing="0" style="margin-bottom: 20px;">
                                 <tr>
-                                    <td width="48%" style="background-color: #fef3c7; padding: 15px; border-radius: 6px; vertical-align: top;">
+                                    <td width="${progress === null ? '100%' : '48%'}" style="background-color: #fef3c7; padding: 15px; border-radius: 6px; vertical-align: top;">
                                         <p style="margin: 0 0 5px 0; color: #92400e; font-size: 12px; font-weight: 600;">截止时间</p>
                                         <p style="margin: 0; color: #78350f; font-size: 16px; font-weight: 700;">${dueText}</p>
                                         <p style="margin: 5px 0 0 0; color: #92400e; font-size: 12px;">${formattedDate}</p>
-                                    </td>
+                                    </td>${progress === null ? '' : `
                                     <td width="4%"></td>
                                     <td width="48%" style="background-color: #d1fae5; padding: 15px; border-radius: 6px; vertical-align: top;">
                                         <p style="margin: 0 0 5px 0; color: #065f46; font-size: 12px; font-weight: 600;">当前进度</p>
-                                        <p style="margin: 0; color: #047857; font-size: 16px; font-weight: 700;">${Number.isFinite(task.progress) ? Math.max(0, Math.min(100, task.progress)) : 0}%</p>
-                                    </td>
+                                        <p style="margin: 0; color: #047857; font-size: 16px; font-weight: 700;">${progress}%</p>
+                                    </td>`}
                                 </tr>
                             </table>
 
@@ -449,7 +481,7 @@ ${task.notes ? `\n备注: ${task.notes}\n` : ''}
             `.trim()
         };
 
-        const response = await fetch('https://api.resend.com/emails', {
+        const response = await fetchWithTimeout('https://api.resend.com/emails', {
             method: 'POST',
             headers: {
                 'Authorization': `Bearer ${env.RESEND_API_KEY}`,
@@ -581,7 +613,7 @@ ${task.notes ? `\n备注: ${task.notes}\n` : ''}
             `.trim()
         };
 
-        const response = await fetch('https://api.resend.com/emails', {
+        const response = await fetchWithTimeout('https://api.resend.com/emails', {
             method: 'POST',
             headers: {
                 'Authorization': `Bearer ${env.RESEND_API_KEY}`,
