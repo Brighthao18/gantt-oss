@@ -1581,7 +1581,7 @@ const UI = {
                 <div class="task-track">
                     <button type="button" class="bar-hint bar-hint-left" aria-label="${this.escapeHtml(`滚动到任务：${task.name}`)}">${this.icon('chevron-left')}<span>${hintLabel(endDate)}</span></button>
                     <div class="gantt-bar ${isCompleted ? 'completed' : ''} ${this.isLightColor(color) ? 'on-light' : ''}"
-                         style="--start: ${start}; --span: ${span}; --bar-color: ${color};"
+                         style="--start: ${start}; --span: ${span}; --bar-color: ${color}; background-color: ${color};"
                          data-task-id="${taskId}" data-start="${start}" data-span="${span}"
                          data-tooltip-title="${name}"
                          data-tooltip-time="${this.escapeHtml(this.formatTaskTime(task))}"

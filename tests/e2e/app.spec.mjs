@@ -744,6 +744,15 @@ test('the theme follows the system until toggled, then persists and reaches othe
     await context.close();
 });
 
+test('task bars keep their colour when an extension strips inline custom properties', async ({ page }) => {
+    await enter(page); await addProject(page); await addTask(page, '示例任务');
+    await page.evaluate(() => { AppState.getCurrentProject().tasks[0].color = '#10b981'; AppState.save(); UI.render(); });
+    // Colour-rewriting extensions replace the page's variables; the fill must not depend on them.
+    await page.addStyleTag({ content: '.gantt-bar { --bar-color: initial !important; }' });
+    expect(await page.locator('.gantt-bar').evaluate(bar => getComputedStyle(bar).backgroundColor)).toBe('rgb(16, 185, 129)');
+    expect(await page.locator('meta[name="darkreader-lock"]').count()).toBe(1);
+});
+
 test('the export style starts from the interface theme until one is picked by hand', async ({ page }) => {
     await enter(page); await addProject(page); await addTask(page, '示例任务');
     const checkedStyle = () => page.evaluate(() => document.querySelector('input[name="exportStyle"]:checked').value);

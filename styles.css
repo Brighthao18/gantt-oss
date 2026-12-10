@@ -1270,7 +1270,9 @@ a:hover {
     align-items: center;
     overflow: clip;
     border-radius: 7px;
-    background: var(--bar-color);
+    /* 填充色由行内的 background-color 给出（已校验的十六进制色），不经过自定义属性：
+       改写页面颜色的浏览器扩展会丢掉行内的自定义属性，任务条就变成透明 */
+    background-color: var(--primary);
     background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0) 55%, rgba(0, 0, 0, 0.1));
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 0 0 1px rgba(0, 0, 0, 0.12), var(--bar-shadow);
     color: #ffffff;
